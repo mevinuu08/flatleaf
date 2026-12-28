@@ -295,7 +295,7 @@ struct Flow: Layout {
         var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, wide: CGFloat = 0, at: [CGPoint] = []
         for s in v {
             let z = s.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            if x > 0 && x + z.width > width { x = 0; y += row + gap; row = 0 }
+            if x > 0 && x + z.width > width + 0.5 { x = 0; y += row + gap; row = 0 }
             at.append(CGPoint(x: x, y: y)); x += z.width + gap; row = max(row, z.height); wide = max(wide, x - gap)
         }
         return (CGSize(width: wide, height: y + row), at)
@@ -317,7 +317,8 @@ struct Picture<Content: View>: View {
     @State private var pic: UIImage?
     private var key: String? { url.map { "\($0.path)@\(side)" } }
     var body: some View {
-        content(pic ?? key.flatMap { shelf.object(forKey: $0 as NSString) }).task(id: key) {
+        // The clear layer matters: work attached to a view with nothing in it never starts.
+        ZStack { Color.clear; content(pic ?? key.flatMap { shelf.object(forKey: $0 as NSString) }) }.task(id: key) {
             guard let url, let key else { return }
             if let c = shelf.object(forKey: key as NSString) { pic = c; return }
             guard let c = try? await offMain({ UIImage(cgImage: try Pictures.decode(url, side)) }) else { return }
@@ -366,3 +367,21 @@ struct Ticked: View {
 }
 
 func count(_ n: Int, _ one: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(one)s" }
+
+/// Taps and holds by the system's own recognisers, which leave scrolling alone and never mistake one for the other.
+struct Touch: UIViewRepresentable {
+    let tap: () -> Void, hold: () -> Void
+    final class Hand: NSObject {
+        var t: Touch
+        init(_ t: Touch) { self.t = t }
+        @objc func tap() { t.tap() }
+        @objc func hold(_ g: UILongPressGestureRecognizer) { if g.state == .began { UIImpactFeedbackGenerator(style: .medium).impactOccurred(); t.hold() } }
+    }
+    func makeCoordinator() -> Hand { Hand(self) }
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView(), h = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Hand.hold)); h.minimumPressDuration = 0.35
+        let t = UITapGestureRecognizer(target: context.coordinator, action: #selector(Hand.tap)); t.require(toFail: h)
+        v.addGestureRecognizer(h); v.addGestureRecognizer(t); return v
+    }
+    func updateUIView(_ v: UIView, context: Context) { context.coordinator.t = self }
+}

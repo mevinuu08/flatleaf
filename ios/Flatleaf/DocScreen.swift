@@ -109,7 +109,7 @@ struct PageGrid: UIViewRepresentable {
             view = v
             let cell = UICollectionView.CellRegistration<UICollectionViewCell, Slot> { [weak self] c, _, slot in
                 guard let g = self?.grid else { return }
-                c.contentConfiguration = UIHostingConfiguration { SlotView(doc: g.doc.id, slot: slot, picks: g.picks, open: g.open, rename: g.rename) }.margins(.all, 0)
+                c.contentConfiguration = UIHostingConfiguration { SlotView(doc: g.doc.id, slot: slot, picks: g.picks, open: g.open, rename: g.rename).id(slot) }.margins(.all, 0)
                 c.backgroundConfiguration = .clear()
             }
             source = UICollectionViewDiffableDataSource(collectionView: v) { $0.dequeueConfiguredReusableCell(using: cell, for: $1, item: $2) }
@@ -234,12 +234,12 @@ struct ShareSheet: View {
                     Press("Send", .send, busy: busy) { run(usable, f) { files in Export.share(files) { sent in busy = false; if sent { dismiss() } } } }.disabled(!can)
                 }.padding(.top, 12)
             }
-            .padding(EdgeInsets(top: 34, leading: 22, bottom: 12, trailing: 22)).frame(maxWidth: 620).frame(maxWidth: .infinity)
+            .padding(EdgeInsets(top: 28, leading: 22, bottom: 12, trailing: 22)).frame(maxWidth: 620).frame(maxWidth: .infinity)
             .background { GeometryReader { g in Color.clear.onChange(of: g.size.height, initial: true) { tall = g.size.height } } }
         }
         .scrollBounceBehavior(.basedOnSize)
         .foregroundStyle(C.ink).font(.text).tint(C.primary)
-        .presentationDetents([.height(tall)]).presentationBackground { Hill().fill(C.panel).ignoresSafeArea() }.presentationDragIndicator(.hidden)
+        .presentationDetents([.height(tall)]).presentationBackground(C.panel).presentationDragIndicator(.hidden)
         .interactiveDismissDisabled(busy)
     }
 

@@ -126,8 +126,7 @@ struct HomeScreen: View {
             Text("\(count(d.pages.count, "page")), \(ago(d.modified))").font(.note).foregroundStyle(C.soft)
             if !q.isEmpty, let h = hit(d, q) { Text(h).font(.note).lineLimit(3).foregroundStyle(C.soft) }
         }
-        .contentShape(Rectangle()).onTapGesture(perform: tap)
-        .onLongPressGesture(minimumDuration: 0.35) { UIImpactFeedbackGenerator(style: .medium).impactOccurred(); flip() }
+        .overlay { Touch(tap: tap, hold: flip).accessibilityHidden(true) }
         .accessibilityElement(children: .combine).accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, tap).accessibilityAction(named: on ? "Stop selecting" : "Select", flip)
     }

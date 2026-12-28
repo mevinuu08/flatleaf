@@ -33,7 +33,7 @@ struct CameraScreen: View {
             } else if may == .authorized { Finder(done: finish) { broken = true }.ignoresSafeArea() }
         }
         .foregroundStyle(.white).font(.text)
-        .task { if may == .notDetermined { _ = await AVCaptureDevice.requestAccess(for: .video); may = AVCaptureDevice.authorizationStatus(for: .video) } }
+        .task { if VNDocumentCameraViewController.isSupported, may == .notDetermined { _ = await AVCaptureDevice.requestAccess(for: .video); may = AVCaptureDevice.authorizationStatus(for: .video) } }
     }
 
     private func finish(_ s: VNDocumentCameraScan?) {
