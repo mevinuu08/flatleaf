@@ -83,10 +83,12 @@ final class Walk: XCTestCase {
         page(2).press(forDuration: 0.6); see(app.staticTexts["1 picked"]); page(3).tap(); see(app.staticTexts["2 picked"]); shot("32-picked")
         XCTAssert(page(2).isSelected && page(3).isSelected && !page(1).isSelected)
         tap("On one sheet"); see(page(5)); see(has("Added as the last page")); shot("33-sheet")
+        app.swipeUp(); usleep(600_000)
         page(5).press(forDuration: 0.6); tap("Delete"); gone(page(5)); see(b("Undo")); b("Undo").tap(); see(page(5))
         // An empty part of the panel does not open the page behind it.
         zero.withOffset(CGVector(dx: 8, dy: b("Add pages").frame.midY)).tap(); usleep(500_000); XCTAssert(b("Add pages").exists)
         tap("Add pages"); see(b("Camera")); shot("34-add"); tap("Never mind")
+        app.swipeDown(); usleep(600_000)
         page(1).tap(); see(app.staticTexts["1 of 5"]); app.images["Scanned page"].firstMatch.swipeLeft(); see(app.staticTexts["2 of 5"])
         tap("Delete page"); see(app.staticTexts["2 of 4"]); b("Undo").tap(); see(has("of 5")); shot("35-pager")
     }
@@ -115,7 +117,12 @@ final class Walk: XCTestCase {
         tap("Send or save"); see(b("Send")); shot("40-send"); b("Long image").tap(); see(has("One tall picture")); shot("41-long"); b("PDF").tap(); see(b("A4")); b("A4").tap(); XCTAssert(b("A4").isSelected)
         expectEnabled(b("Send")); b("Send").tap(); usleep(2_500_000); shot("42-share-window")
         let x = app.buttons["header.closeButton"].firstMatch, copy = app.staticTexts["Copy"].firstMatch
-        if x.waitForExistence(timeout: 4) { x.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.515)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))) }
+        if x.waitForExistence(timeout: 4) { x.tap() }
+        // Newer systems have no close button there: tap beside it, or pull it down.
+        for n in 0..<6 where !copy.waitForNonExistence(timeout: 3) {
+            if n % 2 == 0 { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap() }
+            else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)), withVelocity: .fast, thenHoldForDuration: 0) }
+        }
         gone(copy); shot("42b-closed")
         // Closed without sending: the choices are still there.
         see(b("Save")); expectEnabled(b("Save")); b("Save").tap(); 
@@ -135,11 +142,11 @@ final class Walk: XCTestCase {
 
     /// Run with the simulator switched to dark (see the workflow): the app is not told, it has to notice.
     func testDarkOnItsSideAndLargeType() {
-        start([["wood", "pale"]]); see(card("2 pages"), 60); sleep(4); shot("60-dark-home"); card("2 pages").tap(); see(page(2)); shot("61-dark-scan"); tap("Send or save"); see(b("Send")); shot("62-dark-send"); app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        start([["wood", "pale"]]); see(card("2 pages"), 60); sleep(4); shot("60-dark-home"); card("2 pages").tap(); see(page(2)); shot("61-dark-scan"); tap("Send or save"); see(b("Send")); shot("62-dark-send"); b("Close").tap()
         gone(b("Send")); page(1).tap(); see(b("Look")); shot("63-dark-page"); XCUIDevice.shared.orientation = .landscapeLeft; sleep(1); shot("64-wide-page"); tap("Look"); see(b("Save ink")); usleep(700_000); shot("65-wide-look"); tap("Leave without changes")
         tap("Back"); see(page(1)); shot("66-wide-scan"); tap("Back"); see(card("2 pages")); shot("67-wide-home")
         XCUIDevice.shared.orientation = .portrait; app.terminate()
-        start(fresh: false, ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]); see(card("2 pages")); shot("70-large-home"); card("2 pages").tap(); see(page(1)); shot("71-large-scan"); tap("Send or save"); usleep(700_000); shot("72-large-send"); app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09)).tap()
+        start(fresh: false, ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]); see(card("2 pages")); shot("70-large-home"); card("2 pages").tap(); see(page(1)); shot("71-large-scan"); tap("Send or save"); usleep(700_000); shot("72-large-send"); b("Close").tap()
         gone(b("A4")); page(1).tap(); see(b("Look")); shot("73-large-page"); tap("Look"); see(b("Save ink")); usleep(700_000); shot("74-large-look")
     }
 }

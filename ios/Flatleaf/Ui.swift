@@ -191,7 +191,7 @@ struct Press: View {
             HStack(spacing: 9) {
                 if busy { ProgressView().tint(quiet ? C.onQuiet : C.onPrimary) } else {
                     if let icon { Icon(icon) }
-                    Text(label).font(.strong).lineLimit(1).minimumScaleFactor(0.75)
+                    Text(label).font(.strong).lineLimit(1).minimumScaleFactor(0.5)
                 }
             }
             .padding(.horizontal, wide ? 12 : 26).padding(.vertical, 10).frame(maxWidth: wide ? .infinity : nil, minHeight: 56)

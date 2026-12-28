@@ -42,6 +42,13 @@ jobs:
       - name: Dark, on its side, large type
         if: '!cancelled()'
         run: xcrun simctl ui "$SIM" appearance dark && sleep 3 && bash check.sh -only-testing:FlatleafUITests/Walk/testDarkOnItsSideAndLargeType
+      - name: iPad
+        if: "!cancelled() && matrix.mac == 'macos-26'"
+        run: |
+          xcrun simctl shutdown "$SIM"
+          export SIM=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPad"))] | last | .udid')
+          xcrun simctl list devices | grep "$SIM"; xcrun simctl boot "$SIM"
+          TEST_RUNNER_SHOTS=/tmp/shots/ipad bash check.sh -only-testing:FlatleafUITests -skip-testing:FlatleafUITests/Walk/testFirstLookAndSettings
       - name: Unsigned app for iPhones
         if: matrix.mac == 'macos-26'
         run: |

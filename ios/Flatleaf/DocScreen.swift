@@ -219,7 +219,11 @@ struct ShareSheet: View {
         let can = !busy && !usable.isEmpty && !waiting
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text(pages.count == d.pages.count ? "Send or save as" : "Send or save \(count(pages.count, "page")) as").font(.big).padding(.bottom, 14).accessibilityAddTraits(.isHeader)
+                HStack(alignment: .top) {
+                    Text(pages.count == d.pages.count ? "Send or save as" : "Send or save \(count(pages.count, "page")) as").font(.big).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    IconBtn(.close, "Close") { dismiss() }.disabled(busy).padding(.top, -8).padding(.trailing, -12)
+                }.padding(.bottom, 6)
                 Flow { ForEach(Format.allCases.filter { $0 != .long || pages.count > 1 }, id: \.self) { o in Choice(o.label, f == o) { store.format = o } } }
                 Text(f.note).foregroundStyle(C.soft).padding(.top, 10).padding(.bottom, 14)
                 if f == .pdf {
