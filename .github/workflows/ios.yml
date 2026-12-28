@@ -12,45 +12,50 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 40
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: 'Checks, iOS 26', mac: macos-26, device: 'iPhone 17', only: FlatleafTests }
-          - { name: 'Walk, iOS 26', mac: macos-26, device: 'iPhone 17', only: FlatleafUITests }
-          - { name: 'Walk, iOS 18 small', mac: macos-15, device: 'iPhone SE (3rd generation)', only: FlatleafUITests }
-    steps:
-      - uses: actions/checkout@v5
-      - name: Test
-        working-directory: ios
-        run: |
-          set -o pipefail
-          xcodebuild -version
-          xcodebuild test -project Flatleaf.xcodeproj -scheme Flatleaf -destination "platform=iOS Simulator,name=${{ matrix.device }}" \
-            -only-testing:${{ matrix.only }} -parallel-testing-enabled NO -derivedDataPath build -resultBundlePath build/result.xcresult CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep -E "error:|failed|FAILED|Failing|difference" build.log | head -60; exit 1; }
-          grep -E "warning: .*swift|Test Case.*(passed|failed)|Executed" build.log | sort -u | head -80
-      - if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: ${{ matrix.name }}
-          path: |
-            /tmp/shots
-            ios/build.log
-          if-no-files-found: ignore
-  package:
-    name: Unsigned app
-    runs-on: macos-26
-    timeout-minutes: 20
+          - { name: 'iOS 26', mac: macos-26, device: 'iPhone 17' }
+          - { name: 'iOS 18, small screen', mac: macos-15, device: 'iPhone SE (3rd generation)' }
+    defaults:
+      run: { working-directory: ios }
     steps:
       - uses: actions/checkout@v5
       - name: Build
-        working-directory: ios
         run: |
-          set -o pipefail
-          xcodebuild build -project Flatleaf.xcodeproj -scheme Flatleaf -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep -E "error:" build.log | head -40; exit 1; }
-          grep -E "warning: " build.log | sort -u | head -40 || true
+          xcodebuild -version
+          id=$(xcrun simctl list devices available -j | jq -r --arg n "${{ matrix.device }}" '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name == $n)] | last | .udid')
+          echo "SIM=$id" >> "$GITHUB_ENV"; xcrun simctl boot "$id"
+          xcodebuild build-for-testing -project Flatleaf.xcodeproj -scheme Flatleaf -destination "id=$id" -derivedDataPath build CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep -E "error:" build.log | sort -u | head -40; exit 1; }
+          grep -E "\.swift:.*warning: " build.log | sort -u | head -40 || true
+          cat > check.sh <<'S'
+          xcodebuild test-without-building -project Flatleaf.xcodeproj -scheme Flatleaf -destination "id=$SIM" -parallel-testing-enabled NO -derivedDataPath build CODE_SIGNING_ALLOWED=NO "$@" > run.log 2>&1; ok=$?
+          cat run.log >> test.log; grep -E "^Test Case.*(passed|failed)|: error: |^difference|^read:|^title:" run.log | cut -c1-400; exit $ok
+          S
+      - name: Checks
+        run: bash check.sh -only-testing:FlatleafTests
+      - name: Walk through every screen
+        if: '!cancelled()'
+        run: bash check.sh -only-testing:FlatleafUITests -skip-testing:FlatleafUITests/Walk/testDarkOnItsSideAndLargeType
+      - name: Dark, on its side, large type
+        if: '!cancelled()'
+        run: xcrun simctl ui "$SIM" appearance dark && sleep 3 && bash check.sh -only-testing:FlatleafUITests/Walk/testDarkOnItsSideAndLargeType
+      - name: Unsigned app for iPhones
+        if: matrix.mac == 'macos-26'
+        run: |
+          xcodebuild build -project Flatleaf.xcodeproj -scheme Flatleaf -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO > release.log 2>&1 || { grep -E "error:" release.log | head -40; exit 1; }
           mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Flatleaf.app Payload/
-          zip -qry Flatleaf-unsigned.ipa Payload && ls -la Flatleaf-unsigned.ipa && plutil -p Payload/Flatleaf.app/Info.plist
-      - uses: actions/upload-artifact@v5
+          zip -qry Flatleaf-unsigned.ipa Payload && ls -la Flatleaf-unsigned.ipa
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: Pictures, ${{ matrix.name }}
+          path: |
+            /tmp/shots
+            ios/*.log
+          if-no-files-found: ignore
+      - if: matrix.mac == 'macos-26'
+        uses: actions/upload-artifact@v5
         with: { name: Flatleaf-unsigned, path: ios/Flatleaf-unsigned.ipa }

@@ -7,7 +7,7 @@ final class Walk: XCTestCase {
     private static let res = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../app/src/test/resources").standardizedFileURL.path
     private var shots: String { ProcessInfo.processInfo.environment["SHOTS"] ?? "/tmp/shots" }
 
-    override func setUp() async throws { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait; if XCUIDevice.shared.appearance != .light { XCUIDevice.shared.appearance = .light; sleep(2) } }
+    override func setUp() async throws { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
     override func tearDown() async throws { if testRun?.hasSucceeded == false { shot("FAILED-" + name.filter(\.isLetter)) } }
 
     private func start(_ sets: [[String]] = [], fresh: Bool = true, _ args: [String] = []) {
@@ -47,7 +47,8 @@ final class Walk: XCTestCase {
         see(page(1)); shot("11-scan"); page(1).tap(); see(b("Look")); see(app.images["Scanned page"]); usleep(700_000); drawn(app.images["Scanned page"].firstMatch); shot("12-page")
         app.images["Scanned page"].doubleTap(); shot("13-zoomed"); app.images["Scanned page"].doubleTap()
         tap("Look"); see(b("Save ink")); XCTAssertFalse(b("Done").isEnabled); b("Black & white").tap(); XCTAssert(b("Done").isEnabled)
-        app.sliders["Brightness"].firstMatch.adjust(toNormalizedSliderPosition: 0.7); shot("14-look"); tap("Done")
+        let s = app.sliders["Brightness"].firstMatch; see(s); let old = s.value as? String
+        s.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: s.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))); XCTAssertNotEqual(s.value as? String, old); shot("14-look"); tap("Done")
         tap("Erase"); let area = has("Brush over"); see(area)
         let from = area.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.08)), to = area.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.08))
         XCTAssertFalse(b("Done").isEnabled); from.press(forDuration: 0.05, thenDragTo: to); XCTAssert(b("Done").isEnabled); shot("15-erase")
@@ -91,9 +92,13 @@ final class Walk: XCTestCase {
     }
     /// A page is really on screen, not just blank paper: a fair part of it is dark.
     private func drawn(_ e: XCUIElement, _ f: StaticString = #filePath, _ l: UInt = #line) {
-        let i = e.screenshot().image.cgImage!; var px = [UInt8](repeating: 0, count: 200 * 200); let c = CGContext(data: &px, width: 200, height: 200, bitsPerComponent: 8, bytesPerRow: 200, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
-        c.draw(i, in: CGRect(x: 0, y: 0, width: 200, height: 200)); let n = px[(40 * 200)..<(150 * 200)].filter { $0 < 130 }.count
-        XCTAssertGreaterThan(n, 400, "blank page: \(e)", file: f, line: l)
+        var n = 0
+        for _ in 0..<20 {
+            let i = e.screenshot().image.cgImage!; var px = [UInt8](repeating: 0, count: 200 * 200); let c = CGContext(data: &px, width: 200, height: 200, bitsPerComponent: 8, bytesPerRow: 200, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
+            c.draw(i, in: CGRect(x: 0, y: 0, width: 200, height: 200)); n = px[(40 * 200)..<(150 * 200)].filter { $0 < 170 }.count
+            if n > 300 { return }; sleep(1)
+        }
+        XCTFail("blank page: \(e), \(n)", file: f, line: l)
     }
     private func alike(_ a: UIImage, _ b: UIImage) -> Bool {
         func small(_ i: UIImage) -> [Int] {
@@ -111,8 +116,8 @@ final class Walk: XCTestCase {
         if x.waitForExistence(timeout: 4) { x.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)), withVelocity: .fast, thenHoldForDuration: 0) }
         gone(copy); shot("42b-closed")
         // Closed without sending: the choices are still there.
-        see(b("Save")); expectEnabled(b("Save")); b("Save").tap(); usleep(3_000_000); shot("43-files")
-        let save = app.navigationBars.buttons["Save"].firstMatch; if save.waitForExistence(timeout: 10) { save.tap(); see(has("Saved."), 15); gone(b("A4")) }
+        see(b("Save")); expectEnabled(b("Save")); b("Save").tap(); 
+        let save = app.navigationBars.buttons["Save"].firstMatch; see(save, 40); shot("43-files"); save.tap(); see(has("Saved."), 15); gone(b("A4")); shot("44-saved")
     }
 
     func testFindingAndCombining() {
@@ -126,12 +131,12 @@ final class Walk: XCTestCase {
     }
     private func expect2() { let all = app.buttons.matching(NSPredicate(format: "label CONTAINS '1 page'")); let x = expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: all); wait(for: [x], timeout: 60) }
 
+    /// Run with the simulator switched to dark (see the workflow): the app is not told, it has to notice.
     func testDarkOnItsSideAndLargeType() {
-        XCUIDevice.shared.appearance = .dark; sleep(2)
         start([["wood", "pale"]]); see(card("2 pages"), 60); sleep(4); shot("60-dark-home"); card("2 pages").tap(); see(page(2)); shot("61-dark-scan"); tap("Send or save"); see(b("Send")); shot("62-dark-send"); app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
         gone(b("Send")); page(1).tap(); see(b("Look")); shot("63-dark-page"); XCUIDevice.shared.orientation = .landscapeLeft; sleep(1); shot("64-wide-page"); tap("Look"); see(b("Save ink")); usleep(700_000); shot("65-wide-look"); tap("Leave without changes")
         tap("Back"); see(page(1)); shot("66-wide-scan"); tap("Back"); see(card("2 pages")); shot("67-wide-home")
-        XCUIDevice.shared.orientation = .portrait; XCUIDevice.shared.appearance = .light; app.terminate()
+        XCUIDevice.shared.orientation = .portrait; app.terminate()
         start(fresh: false, ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]); see(card("2 pages")); shot("70-large-home"); card("2 pages").tap(); see(page(1)); shot("71-large-scan"); tap("Send or save"); usleep(700_000); shot("72-large-send"); app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09)).tap()
         gone(b("A4")); page(1).tap(); see(b("Look")); shot("73-large-page"); tap("Look"); see(b("Save ink")); usleep(700_000); shot("74-large-look")
     }

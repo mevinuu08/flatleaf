@@ -178,6 +178,7 @@ private struct LookEditor: View {
     @State private var all = false
     @State private var base: Img?
     @State private var minis: [Look: UIImage] = [:]
+    @ScaledMetric(relativeTo: .caption) private var cell = 76.0
     @State private var shown = Redraw()
     private struct Key: Equatable { let look: Look, b: Float, c: Float, ready: Bool }
 
@@ -190,20 +191,20 @@ private struct LookEditor: View {
         Editor(title: "Look", can: all || look != p.look || bright != p.bright || contrast != p.contrast, cancel: close, done: {
             for id in all ? d.pages.map(\.id) : [p.id] { Store.shared.edit(d.id, id, reread: false) { $0.look = look; $0.bright = bright; $0.contrast = contrast } }; close()
         }) { Fit(pic: shown.pic) { _ in Color.clear } } controls: {
-            ScrollView(.horizontal) {
+            ScrollViewReader { strip in ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 10) { ForEach(Look.allCases, id: \.self) { o in
                     let on = look == o
                     Button { look = o } label: {
                         VStack(spacing: 5) {
                             ZStack { Cut().fill(C.quiet); if let m = minis[o] { Color.clear.overlay(alignment: .top) { Image(uiImage: m).resizable().scaledToFill() }.clipShape(Cut()) } }
                                 .frame(width: 64, height: 82).shadow(color: .black.opacity(on ? 0.3 : 0.15), radius: on ? 4 : 1, y: 1).rotationEffect(.degrees(on ? -2 : 0)).offset(y: on ? -5 : 0)
-                            Text(o.label).font(.tiny).fontWeight(on ? .heavy : nil).foregroundStyle(on ? C.primary : C.ink).multilineTextAlignment(.center).lineLimit(2)
-                        }.frame(width: 76).contentShape(Rectangle())
+                            Text(o.label).font(.tiny).fontWeight(on ? .heavy : nil).foregroundStyle(on ? C.primary : C.ink).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.7)
+                        }.frame(width: cell).contentShape(Rectangle())
                     }.buttonStyle(Soft()).accessibilityAddTraits(on ? .isSelected : [])
                 } }.padding(.top, 8)
-            }.scrollIndicators(.hidden).scrollClipDisabled()
-            HStack { Text("Brightness").font(.label).frame(width: 84, alignment: .leading); Knob(label: "Brightness", value: $bright, range: -1...1) }
-            HStack { Text("Contrast").font(.label).frame(width: 84, alignment: .leading); Knob(label: "Contrast", value: $contrast, range: -1...1) }
+            }.scrollIndicators(.hidden).scrollClipDisabled().onAppear { strip.scrollTo(look) }.onChange(of: look) { withAnimation { strip.scrollTo(look) } } }
+            Slide(label: "Brightness", value: $bright, range: -1...1)
+            Slide(label: "Contrast", value: $contrast, range: -1...1)
             if d.pages.count > 1 { Tick(label: "Same for all \(d.pages.count) pages", on: $all) }
         }
         .animation(.spring(duration: 0.25), value: look)
@@ -244,7 +245,7 @@ private struct EraseEditor: View {
             }
         } controls: {
             Text("Rub over a stain, a hole or handwriting. Clean paper takes its place.").foregroundStyle(C.soft).fixedSize(horizontal: false, vertical: true)
-            HStack { Text("Brush size").font(.label).frame(width: 84, alignment: .leading); Knob(label: "Brush size", value: $size, range: 0.01...0.14) }
+            Slide(label: "Brush size", value: $size, range: 0.01...0.14)
         }
         .task { if let b = try? await Store.preview(d.id, p, 1400) { base = b; redraw() } else { close() } }
         .onChange(of: done) { redraw() }

@@ -102,7 +102,8 @@ final class Store {
         guard !loaded, tail == nil else { return }
         tail = Task {
             let found: [Doc] = await withCheckedContinuation { c in disk.async { c.resume(returning: Self.load()) } }
-            docs = found + docs; loaded = true
+            // A file opened from another app can start a scan before this is done; it is then both here and on disk.
+            docs += found.filter { doc($0.id) == nil }; loaded = true
             for d in found { for p in d.pages where p.unfinished { make(d.id, p.id) } }
         }
     }
@@ -283,6 +284,7 @@ final class Store {
     private func arriving(_ id: String, _ n: Int, _ bad: @escaping (Int) -> String, _ one: @escaping (Int) async throws -> Void) {
         importing += 1
         Task {
+            while !loaded { try? await Task.sleep(for: .milliseconds(20)) }
             var failed = 0
             for i in 0..<n { do { try await one(i) } catch { log.error("import: \(error)"); failed += 1 } }
             importing -= 1

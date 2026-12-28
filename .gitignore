@@ -14,4 +14,5 @@ xcuserdata/
 ios/Payload/
 *.ipa
 *.xcresult
-ios/build.log
+ios/*.log
+ios/check.sh

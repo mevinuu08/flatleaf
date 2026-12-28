@@ -276,6 +276,18 @@ struct Knob: View {
     }
 }
 
+/// A slider with its name in front of it, or above it when the type is large.
+struct Slide: View {
+    let label: String
+    @Binding var value: Float
+    var range: ClosedRange<Float> = 0...1
+    @Environment(\.dynamicTypeSize) private var type
+    var body: some View {
+        let l = type >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout())
+        l { Text(label).font(.label).lineLimit(1).frame(minWidth: 84, alignment: .leading); Knob(label: label, value: $value, range: range) }
+    }
+}
+
 struct Tick: View {
     let label: String
     var note: String?

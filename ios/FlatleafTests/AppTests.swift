@@ -124,6 +124,7 @@ final class AppTests: XCTestCase {
 
     func testCombiningKeepsEveryPageAndItsText() async throws {
         let a = try await finished(store.bring([.file(photo("wood"))]), 1), b = try await finished(store.bring([.file(photo("pale")), .file(photo("dark"))]), 2)
+        XCTAssertEqual(Set(store.docs.map(\.id)).count, store.docs.count)
         store.merge([a.id, b.id]); try await wait("combined") { self.store.doc(b.id) == nil }
         let d = try await finished(a.id, 3); XCTAssertEqual(d.pages.map(\.id), (a.pages + b.pages).map(\.id))
         XCTAssert(d.pages.allSatisfy { FileManager.default.fileExists(atPath: Files.out(d.id, $0).path) && !Files.words(d.id, $0).isEmpty })
