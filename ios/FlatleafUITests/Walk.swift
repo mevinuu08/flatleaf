@@ -77,7 +77,7 @@ final class Walk: XCTestCase {
         let first = page(1).screenshot().image, hint = has("Hold a page to pick it"); see(hint)
         // Drop the first page on the empty space after the last: it goes last.
         let end = page(4).frame, zero = app.coordinate(withNormalizedOffset: .zero)
-        page(1).press(forDuration: 0.6, thenDragTo: zero.withOffset(CGVector(dx: end.midX, dy: min(end.maxY + 30, app.frame.maxY - 150))), withVelocity: .slow, thenHoldForDuration: 0.4)
+        page(1).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.6, thenDragTo: zero.withOffset(CGVector(dx: end.midX, dy: min(end.maxY + 30, app.frame.maxY - 150))), withVelocity: .slow, thenHoldForDuration: 0.4)
         gone(hint); shot("31-moved"); XCTAssertEqual(alike(first, page(4).screenshot().image), true, "the first page should now be last")
         page(2).press(forDuration: 0.6); see(app.staticTexts["1 picked"]); page(3).tap(); see(app.staticTexts["2 picked"]); shot("32-picked")
         XCTAssert(page(2).isSelected && page(3).isSelected && !page(1).isSelected)

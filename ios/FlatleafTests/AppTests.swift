@@ -38,17 +38,18 @@ final class AppTests: XCTestCase {
         for paper in Paper.allCases { for small in [false, true] {
             let u = try await Export.make(d, d.pages, .pdf, paper, small: small)[0], pdf = try XCTUnwrap(PDFDocument(url: u))
             XCTAssertEqual(pdf.pageCount, 2)
-            let word = try XCTUnwrap(d.pages[0].text?.split(whereSeparator: \.isWhitespace).first { $0.count > 5 })
+            let read = d.pages[0].text ?? "", word: String = try XCTUnwrap(read.components(separatedBy: .whitespacesAndNewlines).first { $0.count > 5 })
             XCTAssert(pdf.string?.contains(word) == true, "“\(word)” is not in the PDF: \(pdf.string?.prefix(200) ?? "nil")")
             if paper == .a4 { XCTAssertEqual(pdf.page(at: 0)!.bounds(for: .mediaBox).width, 595.28, accuracy: 0.1) }
             // Searching finds the word where it is on the page.
-            let hit = try XCTUnwrap(pdf.findString(String(word), withOptions: .caseInsensitive).first), box = hit.bounds(for: hit.pages[0]), w = Files.words(d.id, d.pages[0]).first { $0.text == word }!
+            let hit = try XCTUnwrap(pdf.findString(word, withOptions: .caseInsensitive).first), box = hit.bounds(for: hit.pages[0]), w = Files.words(d.id, d.pages[0]).first { $0.text == word }!
             if paper == .auto { let m = pdf.page(at: 0)!.bounds(for: .mediaBox); XCTAssertEqual(Float(box.midX / m.width), w.x + w.w / 2, accuracy: 0.03); XCTAssertEqual(Float(1 - box.midY / m.height), w.y + w.h / 2, accuracy: 0.03) }
         } }
         let pics = try await Export.make(d, d.pages, .images, .auto, small: true); XCTAssertEqual(pics.count, 2); XCTAssert(pics.allSatisfy { UIImage(contentsOfFile: $0.path) != nil })
         let long = try await Export.make(d, d.pages, .long, .auto, small: false)[0], l = try XCTUnwrap(UIImage(contentsOfFile: long.path))
         XCTAssertEqual(l.size.height / l.size.width, d.pages.reduce(0) { $0 + CGFloat($1.h) / CGFloat($1.w) }, accuracy: 0.01)
-        XCTAssertEqual(try String(contentsOf: await Export.make(d, d.pages, .text, .auto, small: false)[0], encoding: .utf8), Export.text(d.pages))
+        let txt = try await Export.make(d, d.pages, .text, .auto, small: false)[0]
+        XCTAssertEqual(try String(contentsOf: txt, encoding: .utf8), Export.text(d.pages))
     }
 
     /// Red at the top left, blue at the bottom right, however the file says it should be turned.
