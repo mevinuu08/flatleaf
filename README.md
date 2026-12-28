@@ -36,3 +36,7 @@ The signing key is not in this repository, so `build-apk.sh` only works with you
 A page is stored as its original photo plus a list of edits, so every edit can be changed later.
 
 `make-fixtures.py` draws the test photos. The typeface is Alegreya Sans, under the SIL Open Font License (`FONT-LICENSE-OFL.txt`). Text recognition is Google ML Kit's bundled Latin model.
+
+## Licence
+
+The code is under the [MIT licence](LICENSE). The Alegreya Sans font files keep their own licence, the SIL Open Font License (`FONT-LICENSE-OFL.txt`), and Google ML Kit is covered by Google's terms.
