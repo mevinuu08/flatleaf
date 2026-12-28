@@ -1,0 +1,56 @@
+name: iPhone app
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/ios.yml', 'app/src/test/resources/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'Checks, iOS 26', mac: macos-26, device: 'iPhone 17', only: FlatleafTests }
+          - { name: 'Walk, iOS 26', mac: macos-26, device: 'iPhone 17', only: FlatleafUITests }
+          - { name: 'Walk, iOS 18 small', mac: macos-15, device: 'iPhone SE (3rd generation)', only: FlatleafUITests }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild test -project Flatleaf.xcodeproj -scheme Flatleaf -destination "platform=iOS Simulator,name=${{ matrix.device }}" \
+            -only-testing:${{ matrix.only }} -parallel-testing-enabled NO -derivedDataPath build -resultBundlePath build/result.xcresult CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep -E "error:|failed|FAILED|Failing|difference" build.log | head -60; exit 1; }
+          grep -E "warning: .*swift|Test Case.*(passed|failed)|Executed" build.log | sort -u | head -80
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            /tmp/shots
+            ios/build.log
+          if-no-files-found: ignore
+  package:
+    name: Unsigned app
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild build -project Flatleaf.xcodeproj -scheme Flatleaf -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep -E "error:" build.log | head -40; exit 1; }
+          grep -E "warning: " build.log | sort -u | head -40 || true
+          mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Flatleaf.app Payload/
+          zip -qry Flatleaf-unsigned.ipa Payload && ls -la Flatleaf-unsigned.ipa && plutil -p Payload/Flatleaf.app/Info.plist
+      - uses: actions/upload-artifact@v5
+        with: { name: Flatleaf-unsigned, path: ios/Flatleaf-unsigned.ipa }

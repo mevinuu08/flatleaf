@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>UIAppFonts</key>
+	<array>
+		<string>alegreya_regular.ttf</string>
+		<string>alegreya_medium.ttf</string>
+		<string>alegreya_bold.ttf</string>
+		<string>alegreya_extrabold.ttf</string>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>Back</string>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Flatleaf uses the camera to photograph the pages you scan.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Flatleaf adds the pictures of your scans to Photos when you save them there.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Flatleaf can ask for Face ID before showing your scans.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>PDF or picture</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.adobe.pdf</string>
+				<string>public.image</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

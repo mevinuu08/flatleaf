@@ -1,0 +1,131 @@
+import XCTest
+
+/// Uses the app the way a person would, and takes a picture of every screen on the way.
+@MainActor
+final class Walk: XCTestCase {
+    private let app = XCUIApplication()
+    private static let res = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../app/src/test/resources").standardizedFileURL.path
+    private var shots: String { ProcessInfo.processInfo.environment["SHOTS"] ?? "/tmp/shots" }
+
+    override func setUp() async throws { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait; XCUIDevice.shared.appearance = .light }
+    override func tearDown() async throws { if testRun?.hasSucceeded == false { shot("FAILED-" + name.filter(\.isLetter)) } }
+
+    private func start(_ sets: [[String]] = [], fresh: Bool = true, _ args: [String] = []) {
+        var e: [String: String] = [:]
+        if fresh { e["FLATLEAF_FRESH"] = "1" }
+        if !sets.isEmpty { e["FLATLEAF_BRING"] = sets.map { $0.map { "\(Self.res)/\($0).jpg" }.joined(separator: ",") }.joined(separator: ";") }
+        app.launchEnvironment = e; app.launchArguments = args; app.launch()
+    }
+    private func shot(_ n: String) {
+        usleep(450_000)
+        try? FileManager.default.createDirectory(atPath: shots, withIntermediateDirectories: true)
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(shots)/\(n).png"))
+    }
+    private func see(_ e: XCUIElement, _ s: Double = 20, _ f: StaticString = #filePath, _ l: UInt = #line) { XCTAssert(e.waitForExistence(timeout: s), "not seen: \(e)", file: f, line: l) }
+    private func gone(_ e: XCUIElement, _ s: Double = 20, _ f: StaticString = #filePath, _ l: UInt = #line) { XCTAssert(e.waitForNonExistence(timeout: s), "still there: \(e)", file: f, line: l) }
+    private func b(_ n: String) -> XCUIElement { app.buttons[n].firstMatch }
+    private func has(_ t: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", t)).firstMatch }
+    private func tap(_ n: String, _ f: StaticString = #filePath, _ l: UInt = #line) { see(b(n), 20, f, l); b(n).tap() }
+    private func card(_ t: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label CONTAINS %@", t)).firstMatch }
+    private func page(_ n: Int) -> XCUIElement { b("Page \(n)") }
+
+    func testFirstLookAndSettings() {
+        start(); see(app.staticTexts["Your first page goes here"]); shot("01-empty")
+        tap("Scan"); see(has("You can still import photos")); shot("02-no-camera"); tap("Close camera")
+        tap("Import"); see(b("PDF or files")); shot("03-import"); tap("Never mind")
+        tap("Settings"); see(b("Gray")); b("Gray").tap(); XCTAssert(b("Gray").isSelected); XCTAssertFalse(b("Clean").isSelected)
+        let s = app.switches["Name scans for me, Uses the biggest line near the top of the first page."].firstMatch
+        let sw = s.exists ? s : app.switches.firstMatch; see(sw); XCTAssertEqual(sw.value as? String, "1")
+        sw.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap(); XCTAssertEqual(sw.value as? String, "0"); shot("04-settings")
+        // The swipe from the left edge goes back.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.002, dy: 0.5)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        see(b("Scan"))
+    }
+
+    func testEditingAPage() {
+        start([["wood"]]); let c = card("1 page"); see(c, 40); shot("10-home"); c.tap()
+        see(page(1)); shot("11-scan"); page(1).tap(); see(b("Look")); see(app.images["Scanned page"]); shot("12-page")
+        app.images["Scanned page"].doubleTap(); shot("13-zoomed"); app.images["Scanned page"].doubleTap()
+        tap("Look"); see(b("Save ink")); XCTAssertFalse(b("Done").isEnabled); b("Black & white").tap(); XCTAssert(b("Done").isEnabled)
+        app.sliders["Brightness"].firstMatch.adjust(toNormalizedSliderPosition: 0.7); shot("14-look"); tap("Done")
+        tap("Erase"); let area = has("Brush over"); see(area)
+        let from = area.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.08)), to = area.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.08))
+        XCTAssertFalse(b("Done").isEnabled); from.press(forDuration: 0.05, thenDragTo: to); XCTAssert(b("Done").isEnabled); shot("15-erase")
+        tap("Undo"); XCTAssertFalse(b("Done").isEnabled); from.press(forDuration: 0.05, thenDragTo: to); tap("Done"); see(b("Undo erase"))
+        tap("Sign"); let pad = has("Signature area"); see(pad)
+        for (x, y, u, v) in [(0.2, 0.6, 0.45, 0.35), (0.45, 0.35, 0.5, 0.65), (0.5, 0.65, 0.8, 0.45)] { pad.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).press(forDuration: 0.05, thenDragTo: pad.coordinate(withNormalizedOffset: CGVector(dx: u, dy: v))) }
+        shot("16-sign-pad"); tap("Done")
+        let place = has("Drag the signature"); see(place); b("Blue ink").tap()
+        place.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.82)).press(forDuration: 0.05, thenDragTo: place.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+        see(b("Done")); shot("17-sign"); expectEnabled(b("Done")); tap("Done"); see(b("Remove signature")); shot("18-signed")
+        tap("Turn"); usleep(800_000); expectEnabled(b("Undo erase")); shot("19-turned")
+        tap("Crop"); let q = has("Drag the corners"); see(q)
+        XCTAssertFalse(b("Done").isEnabled)
+        q.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.15)).press(forDuration: 0.05, thenDragTo: q.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.3)))
+        shot("20-crop"); tap("Find the page"); usleep(600_000); tap("Whole photo"); expectEnabled(b("Done")); tap("Done")
+        see(app.alerts.firstMatch); shot("21-crop-warning"); app.alerts.buttons["Change crop"].tap(); see(b("Look")); gone(b("Remove signature"))
+        tap("Show the words"); see(app.textViews.firstMatch, 30); XCTAssertGreaterThan((app.textViews.firstMatch.value as? String ?? "").count, 50); shot("22-words")
+        tap("Copy all text"); see(has("Copied.")); tap("Back"); tap("Delete page"); see(b("Undo")); see(b("Scan")); shot("23-undo"); b("Undo").tap(); see(card("1 page"))
+    }
+    private func expectEnabled(_ e: XCUIElement) { let x = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: e); wait(for: [x], timeout: 15) }
+
+    /// The page numbers follow the pages, so the pictures tell which page went where.
+    private func looks() -> [Data] { (1...4).map { page($0).screenshot().pngRepresentation } }
+
+    func testMovingPickingAndDeletingPages() {
+        start([["wood", "pale", "tiles", "dark"]]); see(card("4 pages"), 60); card("4 pages").tap(); see(page(4)); sleep(4); shot("30-pages")
+        let first = page(1).screenshot().image, hint = has("Hold a page to pick it"); see(hint)
+        // Drop the first page on the empty space after the last: it goes last.
+        let end = page(4).frame, zero = app.coordinate(withNormalizedOffset: .zero)
+        page(1).press(forDuration: 0.6, thenDragTo: zero.withOffset(CGVector(dx: end.midX, dy: min(end.maxY + 30, app.frame.maxY - 150))), withVelocity: .slow, thenHoldForDuration: 0.4)
+        gone(hint); shot("31-moved"); XCTAssertEqual(alike(first, page(4).screenshot().image), true, "the first page should now be last")
+        page(2).press(forDuration: 0.6); see(app.staticTexts["1 picked"]); page(3).tap(); see(app.staticTexts["2 picked"]); shot("32-picked")
+        XCTAssert(page(2).isSelected && page(3).isSelected && !page(1).isSelected)
+        tap("On one sheet"); see(page(5)); see(has("Added as the last page")); shot("33-sheet")
+        page(5).press(forDuration: 0.6); tap("Delete"); gone(page(5)); see(b("Undo")); b("Undo").tap(); see(page(5))
+        // An empty part of the panel does not open the page behind it.
+        zero.withOffset(CGVector(dx: 8, dy: b("Add pages").frame.midY)).tap(); usleep(500_000); XCTAssert(b("Add pages").exists)
+        tap("Add pages"); see(b("Camera")); shot("34-add"); tap("Never mind")
+        page(1).tap(); see(app.staticTexts["1 of 5"]); app.images["Scanned page"].firstMatch.swipeLeft(); see(app.staticTexts["2 of 5"])
+        tap("Delete page"); see(app.staticTexts["2 of 4"]); b("Undo").tap(); see(has("of 5")); shot("35-pager")
+    }
+    private func alike(_ a: UIImage, _ b: UIImage) -> Bool {
+        func small(_ i: UIImage) -> [Int] {
+            var px = [UInt8](repeating: 0, count: 16 * 20 * 4); let c = CGContext(data: &px, width: 16, height: 20, bitsPerComponent: 8, bytesPerRow: 64, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            c.interpolationQuality = .high; c.draw(i.cgImage!, in: CGRect(x: 0, y: 0, width: 16, height: 20)); return px.enumerated().filter { $0.offset % 4 < 3 }.map { Int($0.element) }
+        }
+        let d = zip(small(a), small(b)).map { abs($0 - $1) }.reduce(0, +) / (16 * 20 * 3); print("difference \(d)"); return d < 6
+    }
+
+    func testSendingAndSaving() {
+        start([["wood", "pale"]]); see(card("2 pages"), 60); card("2 pages").tap(); see(page(2)); sleep(4)
+        tap("Send or save"); see(b("Send")); shot("40-send"); b("Long image").tap(); see(has("One tall picture")); shot("41-long"); b("PDF").tap(); see(b("A4")); b("A4").tap(); XCTAssert(b("A4").isSelected)
+        expectEnabled(b("Send")); b("Send").tap(); usleep(2_500_000); shot("42-share-window")
+        let x = app.buttons["header.closeButton"].firstMatch, y = app.buttons["Close"].firstMatch
+        if x.waitForExistence(timeout: 8) { x.tap() } else if y.exists { y.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap() }
+        // Closed without sending: the choices are still there.
+        see(b("Save")); expectEnabled(b("Save")); b("Save").tap(); usleep(3_000_000); shot("43-files")
+        let save = app.navigationBars.buttons["Save"].firstMatch; if save.waitForExistence(timeout: 10) { save.tap(); see(has("Saved."), 15); gone(b("A4")) }
+    }
+
+    func testFindingAndCombining() {
+        start([["wood"], ["pale"]]); expect2(); sleep(4); shot("50-two")
+        let f = app.textFields["Find a word or a title"]; see(f); f.tap(); f.typeText("zzzz"); see(has("None of your scans")); shot("51-none"); tap("Clear search")
+        f.tap(); f.typeText("the"); usleep(500_000); shot("52-found"); tap("Clear search")
+        let all = app.buttons.matching(NSPredicate(format: "label CONTAINS '1 page'")); all.element(boundBy: 0).press(forDuration: 0.6); see(app.staticTexts["1 picked"]); all.element(boundBy: 1).tap(); see(app.staticTexts["2 picked"]); shot("53-picked")
+        tap("Combine"); see(card("2 pages")); see(has("Combined into")); shot("54-combined")
+        // Still there after the app is closed and opened again.
+        usleep(500_000); app.terminate(); start(fresh: false); see(card("2 pages")); card("2 pages").tap(); see(page(2))
+    }
+    private func expect2() { let all = app.buttons.matching(NSPredicate(format: "label CONTAINS '1 page'")); let x = expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: all); wait(for: [x], timeout: 60) }
+
+    func testDarkOnItsSideAndLargeType() {
+        XCUIDevice.shared.appearance = .dark
+        start([["wood", "pale"]]); see(card("2 pages"), 60); sleep(4); shot("60-dark-home"); card("2 pages").tap(); see(page(2)); shot("61-dark-scan"); tap("Send or save"); see(b("Send")); shot("62-dark-send"); app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        gone(b("Send")); page(1).tap(); see(b("Look")); shot("63-dark-page"); XCUIDevice.shared.orientation = .landscapeLeft; sleep(1); shot("64-wide-page"); tap("Look"); see(b("Save ink")); usleep(700_000); shot("65-wide-look"); tap("Leave without changes")
+        tap("Back"); see(page(1)); shot("66-wide-scan"); tap("Back"); see(card("2 pages")); shot("67-wide-home")
+        XCUIDevice.shared.orientation = .portrait; XCUIDevice.shared.appearance = .light; app.terminate()
+        start(fresh: false, ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]); see(card("2 pages")); shot("70-large-home"); card("2 pages").tap(); see(page(1)); shot("71-large-scan"); tap("Send or save"); usleep(700_000); shot("72-large-send"); app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
+        gone(b("A4")); page(1).tap(); see(b("Look")); shot("73-large-page"); tap("Look"); see(b("Save ink")); usleep(700_000); shot("74-large-look")
+    }
+}

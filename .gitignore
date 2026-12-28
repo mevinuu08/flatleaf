@@ -9,3 +9,9 @@ Flatleaf-*
 *.apk
 *.keystore
 __pycache__/
+# Xcode
+xcuserdata/
+ios/Payload/
+*.ipa
+*.xcresult
+ios/build.log
