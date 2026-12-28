@@ -10,7 +10,7 @@ Download the APK from [Releases](https://github.com/mevinuu08/flatleaf/releases/
 
 Version 1.3 was tested on Android 11, 14 and 15 test phones without a camera, so live camera scanning has not been tested yet. Importing photos has.
 
-An original app: the feature list was informed by a study of how scanner apps work, but the name, design, algorithms and code are its own.
+An original app: the feature list was informed by [a study of how a scanner app works](docs/scanner-app-7.31.5-reverse-engineering.md), but the name, design, algorithms and code are its own.
 
 ## Build
 
