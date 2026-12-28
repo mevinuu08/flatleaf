@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Flatleaf</string>
+    <string name="share_label">Scan with Flatleaf</string>
+    <color name="bg">#DCE6CD</color>
+    <color name="icon_bg">#3B6A2F</color>
+    <style name="Theme.Flatleaf" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
