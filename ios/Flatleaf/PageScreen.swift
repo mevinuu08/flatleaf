@@ -199,7 +199,7 @@ private struct LookEditor: View {
                             ZStack { Cut().fill(C.quiet); if let m = minis[o] { Color.clear.overlay(alignment: .top) { Image(uiImage: m).resizable().scaledToFill() }.clipShape(Cut()) } }
                                 .frame(width: 64, height: 82).shadow(color: .black.opacity(on ? 0.3 : 0.15), radius: on ? 4 : 1, y: 1).rotationEffect(.degrees(on ? -2 : 0)).offset(y: on ? -5 : 0)
                             Text(o.label).font(.tiny).fontWeight(on ? .heavy : nil).foregroundStyle(on ? C.primary : C.ink).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.7)
-                        }.frame(width: cell).contentShape(Rectangle())
+                        }.frame(width: min(cell, 112)).contentShape(Rectangle())
                     }.buttonStyle(Soft()).accessibilityAddTraits(on ? .isSelected : [])
                 } }.padding(.top, 8)
             }.scrollIndicators(.hidden).scrollClipDisabled().onAppear { strip.scrollTo(look) }.onChange(of: look) { withAnimation { strip.scrollTo(look) } } }

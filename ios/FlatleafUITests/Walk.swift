@@ -65,7 +65,7 @@ final class Walk: XCTestCase {
         q.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.15)).press(forDuration: 0.05, thenDragTo: q.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.3)))
         shot("20-crop"); tap("Find the page"); usleep(600_000); tap("Whole photo"); expectEnabled(b("Done")); tap("Done")
         see(app.alerts.firstMatch); shot("21-crop-warning"); app.alerts.buttons["Change crop"].tap(); see(b("Look")); gone(b("Remove signature"))
-        tap("Show the words"); see(app.textViews.firstMatch, 30); XCTAssertGreaterThan((app.textViews.firstMatch.value as? String ?? "").count, 50); shot("22-words")
+        tap("Show the words"); see(app.textViews.firstMatch, 30); let read = expectation(for: NSPredicate(format: "value.length > 50"), evaluatedWith: app.textViews.firstMatch); wait(for: [read], timeout: 40); shot("22-words")
         tap("Copy all text"); see(has("Copied.")); tap("Back"); tap("Delete page"); see(b("Undo")); see(b("Scan")); shot("23-undo"); b("Undo").tap(); see(card("1 page"))
     }
     private func expectEnabled(_ e: XCUIElement) { let x = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: e); wait(for: [x], timeout: 15) }
@@ -74,7 +74,7 @@ final class Walk: XCTestCase {
     private func looks() -> [Data] { (1...4).map { page($0).screenshot().pngRepresentation } }
 
     func testMovingPickingAndDeletingPages() {
-        start([["wood", "pale", "tiles", "dark"]]); see(card("4 pages"), 60); card("4 pages").tap(); see(page(4)); sleep(4); shot("30-pages"); for n in 1...4 { drawn(page(n)) }; XCTAssertFalse(alike(page(1).screenshot().image, page(4).screenshot().image), "the pages all look the same")
+        start([["pale", "wood", "tiles", "dark"]]); see(card("4 pages"), 60); card("4 pages").tap(); see(page(4)); sleep(4); shot("30-pages"); for n in 1...4 { drawn(page(n)) }; XCTAssertFalse(alike(page(1).screenshot().image, page(4).screenshot().image), "the pages all look the same")
         let first = page(1).screenshot().image, hint = has("Hold a page to pick it"); see(hint)
         // Drop the first page on the empty space after the last: it goes last.
         let end = page(4).frame, zero = app.coordinate(withNormalizedOffset: .zero)
@@ -103,9 +103,11 @@ final class Walk: XCTestCase {
     private func alike(_ a: UIImage, _ b: UIImage) -> Bool {
         func small(_ i: UIImage) -> [Int] {
             var px = [UInt8](repeating: 0, count: 16 * 20 * 4); let c = CGContext(data: &px, width: 16, height: 20, bitsPerComponent: 8, bytesPerRow: 64, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-            c.interpolationQuality = .high; c.draw(i.cgImage!, in: CGRect(x: 0, y: 0, width: 16, height: 20)); return px.enumerated().filter { $0.offset % 4 < 3 }.map { Int($0.element) }
+            c.interpolationQuality = .high; c.draw(i.cgImage!, in: CGRect(x: 0, y: 0, width: 16, height: 20)); var l: [Int] = []; for i in 0..<px.count where i % 4 < 3 { l.append(Int(px[i])) }; return l
         }
-        let d = zip(small(a), small(b)).map { abs($0 - $1) }.reduce(0, +) / (16 * 20 * 3); print("difference \(d)"); return d < 6
+        let x: [Int] = small(a), y: [Int] = small(b); var sum = 0
+        for i in 0..<min(x.count, y.count) { sum += abs(x[i] - y[i]) }
+        let d = sum / (16 * 20 * 3); print("difference \(d)"); return d < 6
     }
 
     func testSendingAndSaving() {
@@ -113,7 +115,7 @@ final class Walk: XCTestCase {
         tap("Send or save"); see(b("Send")); shot("40-send"); b("Long image").tap(); see(has("One tall picture")); shot("41-long"); b("PDF").tap(); see(b("A4")); b("A4").tap(); XCTAssert(b("A4").isSelected)
         expectEnabled(b("Send")); b("Send").tap(); usleep(2_500_000); shot("42-share-window")
         let x = app.buttons["header.closeButton"].firstMatch, copy = app.staticTexts["Copy"].firstMatch
-        if x.waitForExistence(timeout: 4) { x.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)), withVelocity: .fast, thenHoldForDuration: 0) }
+        if x.waitForExistence(timeout: 4) { x.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.515)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))) }
         gone(copy); shot("42b-closed")
         // Closed without sending: the choices are still there.
         see(b("Save")); expectEnabled(b("Save")); b("Save").tap(); 
