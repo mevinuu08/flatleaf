@@ -148,7 +148,7 @@ final class AppTests: XCTestCase {
         XCTAssert(new.count > old.count / 2 && new.count < old.count, "\(old.count) words, now \(new.count)")
         XCTAssertFalse(new.contains { $0.text.count > 2 && $0.y + $0.h / 2 > top && $0.y + $0.h / 2 < foot }, "\(new)")
         let i = Pictures.img(try Pictures.decode(Files.out(d.id, q), 1000)), at = i.px[Int((top + foot) / 2 * Float(i.h)) * i.w + i.w / 2]; XCTAssert(at.r < 60 && at.g < 60, String(at, radix: 16))
-        let phrase = line.sorted { $0.x < $1.x }.map(\.text).joined(separator: " "), pdf = try XCTUnwrap(PDFDocument(url: try await Export.make(d, d.pages, .pdf, .auto, small: false)[0]))
+        let phrase = line.sorted { $0.x < $1.x }.map(\.text).joined(separator: " "), made = try await Export.make(d, d.pages, .pdf, .auto, small: false)[0], pdf = try XCTUnwrap(PDFDocument(url: made))
         XCTAssertFalse((pdf.string ?? "").contains(phrase)); XCTAssertFalse(Export.text(d.pages).contains(phrase))
     }
 
