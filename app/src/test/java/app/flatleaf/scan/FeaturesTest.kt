@@ -37,6 +37,11 @@ class FeaturesTest {
         }
     }
 
+    @Test fun onlyPasswordsEveryReaderTakesAreAccepted() {
+        for (p in listOf("a", "Leaf 42", "~!@#")) assertTrue(p, Locked.fits(p))
+        for (p in listOf("", "pässwörd", "✓", "මල", "a\nb", "“a”")) assertFalse(p, Locked.fits(p))
+    }
+
     @Test fun lockedPdfGivesNothingAway() {
         val open = pdf(null, 1).toString(Charsets.ISO_8859_1); val shut = pdf(Locked("secret"), 1).toString(Charsets.ISO_8859_1)
         val title = Locked.hex("Pay slip".toByteArray(Charsets.UTF_16BE)); val word = Locked.hex("Quarterly".toByteArray(Charsets.UTF_16BE)); val pic = jpeg(60, 80, 0x3366CC).toString(Charsets.ISO_8859_1).drop(200).take(60)

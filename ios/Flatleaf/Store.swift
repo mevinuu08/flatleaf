@@ -489,15 +489,15 @@ final class Store {
     // MARK: Making pictures and reading text
 
     /// Runs one job at a time, in order, and asks iOS for a little time to finish it if the app is left.
-    private func work(_ queue: ReferenceWritableKeyPath<Store, Task<Void, Never>?> = \.tail, _ f: @escaping () async -> Void) {
-        let before = self[keyPath: queue]
-        self[keyPath: queue] = Task {
+    private func work(reading second: Bool = false, _ f: @escaping () async -> Void) {
+        let before = second ? reading : tail, job = Task {
             await before?.value
             var pass = UIBackgroundTaskIdentifier.invalid
             pass = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(pass); pass = .invalid }
             await f()
             if pass != .invalid { UIApplication.shared.endBackgroundTask(pass) }
         }
+        if second { reading = job } else { tail = job }
     }
 
     private func make(_ doc: String, _ id: String) {
@@ -521,7 +521,7 @@ final class Store {
                     }
                 } else if now.sameEdits(p) { set(doc, id, touch: false) { $0.failed = true }; message = "A page could not be processed. Its photo is still saved." }
             }
-            work(\.reading) { await self.read(doc, id) }
+            work(reading: true) { await self.read(doc, id) }
         }
     }
 

@@ -258,6 +258,11 @@ final class CoreTests: XCTestCase {
     // Locked PDFs
 
     #if canImport(CommonCrypto)
+    func testOnlyPasswordsEveryReaderTakesAreAccepted() {
+        for p in ["a", "Leaf 42", "~!@#"] { XCTAssert(Locked.fits(p), p) }
+        for p in ["", "pässwörd", "✓", "මල", "a\nb", "“a”"] { XCTAssertFalse(Locked.fits(p), p) }
+    }
+
     func testLockedPdfGivesNothingAway() throws {
         func pdf(_ l: Locked?) throws -> Data { var o = Data(); let p = try Pdf(lock: l) { o.append($0) }; try p.page(Data(repeating: 0x5A, count: 500), 60, 80, .a4, [Word(text: "Quarterly", x: 0.1, y: 0.1, w: 0.3, h: 0.04, line: 0)]); try p.finish("Pay slip"); return o }
         let open = try pdf(nil), shut = try pdf(Locked("secret"))

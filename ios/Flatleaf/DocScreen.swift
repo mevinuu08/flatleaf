@@ -220,7 +220,7 @@ struct ShareSheet: View {
         let pages = pages.compactMap { store.page(d.id, $0.id) }
         let f = store.format == .long && pages.count < 2 ? .images : store.format
         let usable = pages.filter(\.ready), waiting = pages.contains { !$0.ready && !$0.failed }
-        let whole = !busy && !usable.isEmpty && !waiting, key = f == .pdf && locked ? password : nil, can = whole && key != ""
+        let whole = !busy && !usable.isEmpty && !waiting, key = f == .pdf && locked ? password : nil, can = whole && key.map(Locked.fits) != false
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
@@ -237,8 +237,9 @@ struct ShareSheet: View {
                 if f == .pdf {
                     Tick(label: "Lock it with a password", note: "Nobody can open the file without it, so keep it somewhere safe.", on: $locked)
                     if locked {
-                        TextField("", text: $password, prompt: Text("Password").foregroundStyle(C.soft)).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).accessibilityLabel("Password")
+                        TextField("", text: $password, prompt: Text("Password").foregroundStyle(C.soft)).keyboardType(.asciiCapable).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).accessibilityLabel("Password")
                             .padding(.horizontal, 16).frame(minHeight: 50).overlay { Pebble().strokeBorder(C.line, lineWidth: 1.5) }.padding(.bottom, 6)
+                        if !password.isEmpty && !Locked.fits(password) { Text("Use only plain letters, numbers and signs. iPhones can't open a PDF whose password has others, such as é or ම.").font(.note).fixedSize(horizontal: false, vertical: true).padding(.bottom, 8) }
                     }
                 }
                 if f != .text { Tick(label: "Make it smaller", note: "Easier to email, with a little less detail.", on: $small) }

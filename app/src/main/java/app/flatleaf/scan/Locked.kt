@@ -50,6 +50,9 @@ class Locked(password: String) {
     }
 
     companion object {
+        /** iPhones do not open a file whose password has anything but plain letters, numbers and signs in it, although the standard allows it. */
+        fun fits(password: String) = password.isNotEmpty() && password.all { it in ' '..'~' }
+
         private const val DIGITS = "0123456789ABCDEF"
         fun hex(b: ByteArray) = StringBuilder(b.size * 2).apply { for (x in b) { append(DIGITS[x.toInt() shr 4 and 15]); append(DIGITS[x.toInt() and 15]) } }.toString()
     }

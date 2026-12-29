@@ -19,6 +19,9 @@ final class Locked: PdfLock {
         return d
     }
 
+    /// Apple's own reader does not open a file whose password has anything but plain letters, numbers and signs in it, although the standard allows it.
+    static func fits(_ password: String) -> Bool { !password.isEmpty && password.unicodeScalars.allSatisfy { (32...126).contains($0.value) } }
+
     init(_ password: String) throws {
         let pw = Data(password.precomposedStringWithCompatibilityMapping.utf8.prefix(127)), zero = Data(count: 16)
         key = try Self.bytes(32); id = try Self.bytes(16)

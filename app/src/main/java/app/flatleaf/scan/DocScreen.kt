@@ -215,6 +215,7 @@ fun ShareSheet(d: Doc, pages: List<Page>, close: () -> Unit) {
             if (f == Format.PDF) {
                 Tick("Lock it with a password", "Nobody can open the file without it, so keep it somewhere safe.", locked) { locked = it }
                 if (locked) OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().padding(bottom = 6.dp), singleLine = true, label = { Text("Password") },
+                    supportingText = if (password.isEmpty() || Locked.fits(password)) null else ({ Text("Use only plain letters, numbers and signs. iPhones can't open a PDF whose password has others, such as é or ම.") }),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false, keyboardType = androidx.compose.ui.text.input.KeyboardType.Password))
             }
             if (f != Format.TEXT) Tick("Make it smaller", "Easier to email, with a little less detail.", small) { small = it }
@@ -222,7 +223,7 @@ fun ShareSheet(d: Doc, pages: List<Page>, close: () -> Unit) {
             if (waiting != null) Text(waiting, Modifier.padding(vertical = 8.dp), color = soft)
             Spacer(Modifier.height(10.dp))
             val key = password.takeIf { f == Format.PDF && locked }
-            val can = !busy && key != "" && usable.isNotEmpty() && pages.none { !it.ready && !it.failed }
+            val can = !busy && (key == null || Locked.fits(key)) && usable.isNotEmpty() && pages.none { !it.ready && !it.failed }
             val gallery = f == Format.IMAGES || f == Format.LONG
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 // Before Android 10 several pictures cannot be saved without an extra permission, so only sending is offered.

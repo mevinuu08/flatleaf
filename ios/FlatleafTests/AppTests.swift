@@ -160,7 +160,7 @@ final class AppTests: XCTestCase {
 
     func testLockedPdfOpensOnlyWithItsPassword() async throws {
         let d = try await finished(store.bring([.file(photo("wood"))]), 1), word: String = try XCTUnwrap((d.pages[0].text ?? "").components(separatedBy: .whitespacesAndNewlines).first { $0.count > 5 })
-        for pw in ["a", "pässwörd ✓", String(repeating: "x", count: 100)] {
+        for pw in ["a", ##"Leaf 42 !"#$%&'()*+,-./:;<=>?@[\]^_`{|}~"##, String(repeating: "x", count: 100)] {
             let u = try await Export.make(d, d.pages, .pdf, .a4, small: true, password: pw)[0], pdf = try XCTUnwrap(PDFDocument(url: u))
             XCTAssert(pdf.isEncrypted && pdf.isLocked); XCTAssertFalse(pdf.unlock(withPassword: "wrong")); XCTAssertFalse(pdf.unlock(withPassword: ""))
             XCTAssert(pdf.unlock(withPassword: pw), "not opened by “\(pw)”"); XCTAssertEqual(pdf.pageCount, 1); XCTAssert(pdf.string?.contains(word) == true)

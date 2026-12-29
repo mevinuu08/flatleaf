@@ -312,8 +312,8 @@ private struct MarkEditor: View {
             }
         } controls: {
             Flow { ForEach(Pen.allCases, id: \.self) { o in Choice(o.label, pen == o) { pen = o; tint = 0 } } }
-            Text(pen.note).foregroundStyle(C.soft).lineLimit(2...4).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
-            // The same height for every pen, so that the page stays put while switching.
+            // Room for the longest of these, and for the row below: the page stays put while switching pens.
+            ZStack(alignment: .topLeading) { ForEach(Pen.allCases, id: \.self) { o in Text(o.note).fixedSize(horizontal: false, vertical: true).opacity(o == pen ? 1 : 0).accessibilityHidden(o != pen) } }.foregroundStyle(C.soft).padding(.top, 6)
             HStack(spacing: 4) {
                 if pen != .hide {
                     Knob(label: "Thickness", value: $thick, range: 0.4...2.6)

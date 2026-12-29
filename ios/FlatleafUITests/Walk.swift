@@ -134,7 +134,7 @@ final class Walk: XCTestCase {
         tap("Mark"); let area = has("Draw on the page"); see(area); usleep(600_000); XCTAssertFalse(b("Done").isEnabled)
         func pull(_ x: Double, _ y: Double, _ u: Double, _ v: Double) { area.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).press(forDuration: 0.05, thenDragTo: area.coordinate(withNormalizedOffset: CGVector(dx: u, dy: v))) }
         pull(0.12, 0.2, 0.7, 0.205); XCTAssert(b("Done").isEnabled); shot("80-highlight"); let place = area.frame
-        tap("Pen"); tap("Red ink"); pull(0.7, 0.75, 0.85, 0.8); tap("Black out"); usleep(300_000); XCTAssertEqual(area.frame.minY, place.minY, accuracy: 1); XCTAssertEqual(area.frame.height, place.height, accuracy: 30)
+        tap("Pen"); tap("Red ink"); pull(0.7, 0.75, 0.85, 0.8); tap("Black out"); usleep(300_000); XCTAssertEqual(area.frame.minY, place.minY, accuracy: 1); XCTAssertEqual(area.frame.height, place.height, accuracy: 1)
         pull(0.05, 0.4, 0.95, 0.5); shot("81-black-out"); tap("Undo"); pull(0.05, 0.4, 0.95, 0.5); tap("Done")
         see(b("Undo mark")); expectEnabled(b("Undo mark")); sleep(1); shot("82-marked"); tap("Undo mark"); gone(b("Undo mark")); shot("83-unmarked")
     }
@@ -144,7 +144,8 @@ final class Walk: XCTestCase {
         page(1).press(forDuration: 0.6); see(app.staticTexts["1 picked"]); page(2).tap(); see(app.staticTexts["2 picked"]); shot("84-picked"); tap("New scan"); see(has("Copied to a new scan"))
         tap("Send or save"); see(b("PDF")); b("PDF").tap(); let lock = app.switches.matching(NSPredicate(format: "label CONTAINS 'Lock it with a password'")).firstMatch; see(lock)
         expectEnabled(b("Send")); lock.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap(); let field = app.textFields["Password"].firstMatch; see(field); XCTAssertFalse(b("Send").isEnabled)
-        field.tap(); field.typeText("Leaf42"); shot("85-password"); field.typeText("\n"); usleep(500_000); expectEnabled(b("Send")); shot("86-locked")
+        field.tap(); field.typeText("é"); see(has("Use only plain letters")); XCTAssertFalse(b("Send").isEnabled); shot("84b-accent"); field.typeText(XCUIKeyboardKey.delete.rawValue)
+        field.typeText("Leaf42"); shot("85-password"); field.typeText("\n"); usleep(500_000); expectEnabled(b("Send")); shot("86-locked")
         tap("Print"); sleep(4); shot("87-print")
         for n in ["Cancel", "Close", "close", "header.closeButton"] where app.buttons[n].firstMatch.exists && app.buttons[n].firstMatch.isHittable { app.buttons[n].firstMatch.tap(); break }
         usleep(900_000); shot("88-print-closed"); app.terminate(); start(fresh: false); see(card("2 pages")); see(card("3 pages"))
