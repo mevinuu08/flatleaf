@@ -41,10 +41,14 @@ class Nav(val stack: androidx.compose.runtime.snapshots.SnapshotStateList<String
     fun home() { while (stack.size > 1) stack.removeAt(stack.lastIndex) }
 }
 
+/** Sent by the "Scan" shortcut, shown when the app's icon is held. */
+const val SCAN = "app.flatleaf.scan.SCAN"
+
 class MainActivity : ComponentActivity() {
     private var open by mutableStateOf(false)
     private var left = 0L
     private var shared by mutableStateOf<List<Uri>>(emptyList())
+    private var shoot by mutableStateOf(false)
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -67,6 +71,7 @@ class MainActivity : ComponentActivity() {
                     else if (locked) LockScreen(guard) { open = true }
                     else {
                         LaunchedEffect(shared) { if (shared.isNotEmpty()) { val u = shared; shared = emptyList(); nav.home(); nav.go("doc:" + Store.import(u)) } }
+                        LaunchedEffect(shoot) { if (shoot) { shoot = false; nav.home(); nav.go("camera") } }
                         Screens(nav, kept)
                     }
                 }
@@ -79,6 +84,7 @@ class MainActivity : ComponentActivity() {
     private fun plainBars() { if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); take(i) }
     private fun take(i: Intent) {
+        if (i.action == SCAN) shoot = true
         shared = when (i.action) {
             Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java))
             Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(i, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()

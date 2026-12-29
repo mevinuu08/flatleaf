@@ -1,0 +1,7 @@
+<!-- The camera on the "Scan" shortcut. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#F1F5E8" android:pathData="M12,0 A12,12 0 1 1 11.99,0 Z" />
+    <group android:scaleX="0.62" android:scaleY="0.62" android:pivotX="12" android:pivotY="12">
+        <path android:strokeColor="#3B6A2F" android:strokeWidth="2.2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M3.8,8.2 H7.6 L9.2,5.4 H14.8 L16.4,8.2 H20.2 V18.8 H3.8 Z M15.6,13.2 A3.6,3.6 0 1 1 8.4,13.2 A3.6,3.6 0 1 1 15.6,13.2" />
+    </group>
+</vector>

@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct PageScreen: View {
-    enum Mode { case view, look, erase, sign, crop }
+    enum Mode { case view, look, erase, mark, sign, crop }
     let d: Doc
     @State private var at: String?
     @State private var mode = Mode.view
@@ -15,6 +15,7 @@ struct PageScreen: View {
             case .view: viewer(i, p)
             case .look: LookEditor(d: d, p: p) { mode = .view }
             case .erase: EraseEditor(d: d, p: p) { mode = .view }
+            case .mark: MarkEditor(d: d, p: p) { mode = .view }
             case .sign: SignEditor(d: d, p: p) { mode = .view }
             case .crop: CropEditor(d: d, p: p) { mode = .view }
             }
@@ -39,13 +40,14 @@ struct PageScreen: View {
             // Offered only when there is something to take back.
             HStack(spacing: 20) {
                 if let g = p.erase.last?.group { back("Undo erase", p) { store.edit(d.id, p.id, reread: true) { $0.erase.removeAll { $0.group == g } } } }
-                if let g = p.ink.last?.group { back("Remove signature", p) { store.edit(d.id, p.id, reread: false) { $0.ink.removeAll { $0.group == g } } } }
+                if let g = p.ink.last?.group { back(g < 0 ? "Undo mark" : "Remove signature", p) { store.edit(d.id, p.id, reread: p.ink.contains { $0.group == g && $0.box }) { $0.ink.removeAll { $0.group == g } } } }
             }
             Dock {
                 Tool(.crop, "Crop") { mode = .crop }
                 Tool(.look, "Look") { mode = .look }
                 Tool(.turn, "Turn") { store.turn(d.id, p.id) }
                 Tool(.erase, "Erase") { mode = .erase }
+                Tool(.mark, "Mark") { mode = .mark }
                 Tool(.sign, "Sign") { mode = .sign }
             }
         }
@@ -180,6 +182,10 @@ private struct LookEditor: View {
     @State private var minis: [Look: UIImage] = [:]
     @ScaledMetric(relativeTo: .caption) private var cell = 76.0
     @State private var shown = Redraw()
+    @State private var made = Made()
+    /// The look is worked out once; moving a slider only changes its brightness and contrast.
+    private final class Made: @unchecked Sendable { var last: (Look, Img)?
+        func pic(_ base: Img, _ l: Look) -> Img { if let last, last.0 == l { return last.1 }; let i = Filters.look(base, l); last = (l, i); return i } }
     private struct Key: Equatable { let look: Look, b: Float, c: Float, ready: Bool }
 
     init(d: Doc, p: Page, close: @escaping () -> Void) {
@@ -215,8 +221,8 @@ private struct LookEditor: View {
         }
         .onChange(of: Key(look: look, b: bright, c: contrast, ready: base != nil)) {
             guard let base else { return }
-            let (l, b, c, ink) = (look, bright, contrast, p.ink)
-            shown.ask { UIImage(cgImage: Pictures.cg(Filters.apply(base, l, b, c), ink: ink)) }
+            let (l, b, c, ink, m) = (look, bright, contrast, p.ink, made)
+            shown.ask { UIImage(cgImage: Pictures.cg(Filters.adjust(m.pic(base, l), b, c), ink: ink)) }
         }
     }
 }
@@ -260,6 +266,79 @@ private struct EraseEditor: View {
 
 private let inks: [(UInt32, String)] = [(0xFF14171A, "Black"), (0xFF1B3A9C, "Blue"), (0xFFB3261E, "Red")]
 
+/// A colour to pick.
+private struct Dab: View {
+    let color: UInt32, name: String, on: Bool, pick: () -> Void
+    var body: some View {
+        Button(action: pick) { Pebble().fill(Color(hex: color & 0xFFFFFF)).overlay { Pebble().strokeBorder(C.faint, lineWidth: 2) }.frame(width: on ? 32 : 22, height: on ? 32 : 22).frame(width: 44, height: 44).contentShape(Rectangle()) }
+            .buttonStyle(Soft()).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+private struct MarkEditor: View {
+    enum Pen: CaseIterable {
+        case highlight, pen, hide
+        var label: String { switch self { case .highlight: "Highlight"; case .pen: "Pen"; case .hide: "Black out" } }
+        var note: String {
+            switch self {
+            case .highlight: "Draw along a line of print. It straightens itself."
+            case .pen: "Write or draw with your finger."
+            case .hide: "Drag a box over what nobody should see. What you send won't have it, but the photo kept in the app does."
+            }
+        }
+        var colors: [(UInt32, String)] { switch self { case .highlight: [(0x80FFE14D, "Yellow"), (0x80B4EB82, "Green"), (0x80FFB3CC, "Pink")]; case .pen: inks; case .hide: [] } }
+    }
+    let d: Doc, p: Page, close: () -> Void
+    @State private var pen = Pen.highlight
+    @State private var tint = 0
+    @State private var thick: Float = 1
+    @State private var done: [Stroke] = []
+    @State private var now: Stroke?
+
+    var body: some View {
+        // What is under a box must also go from the words that can be searched, so the page is read again.
+        Editor(title: "Mark", can: !done.isEmpty && p.ready, cancel: close, undo: { done.removeLast() }, done: { let l = done; Store.shared.edit(d.id, p.id, reread: l.contains(where: \.box)) { $0.ink += l }; close() }) {
+            Picture(url: Files.out(d.id, p), side: 1400) { pic in
+                Fit(pic: pic) { s in
+                    Canvas { c, _ in
+                        let all = done + (now.map { [$0] } ?? [])
+                        // The page is drawn here as well, so that the highlighter has something to blend with.
+                        c.withCGContext { g in UIGraphicsPushContext(g); pic?.draw(in: CGRect(origin: .zero, size: s)); UIGraphicsPopContext(); Pictures.draw(all, in: g, s) }
+                    }
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { draw($0, s) }.onEnded { _ in lift(s) })
+                    .accessibilityElement().accessibilityLabel("Draw on the page").accessibilityAddTraits(.allowsDirectInteraction)
+                }
+            }
+        } controls: {
+            Flow { ForEach(Pen.allCases, id: \.self) { o in Choice(o.label, pen == o) { pen = o; tint = 0 } } }
+            Text(pen.note).foregroundStyle(C.soft).lineLimit(2...4).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+            // The same height for every pen, so that the page stays put while switching.
+            HStack(spacing: 4) {
+                if pen != .hide {
+                    Knob(label: "Thickness", value: $thick, range: 0.4...2.6)
+                    ForEach(Array(pen.colors.enumerated()), id: \.offset) { i, c in Dab(color: c.0, name: "\(c.1) \(pen == .pen ? "ink" : "highlighter")", on: tint == i) { tint = i } }
+                }
+            }.frame(height: 44)
+        }
+    }
+
+    private func draw(_ g: DragGesture.Value, _ s: CGSize) {
+        func at(_ q: CGPoint) -> Pt { Pt(Float(q.x / s.width).clamped(0, 1), Float(q.y / s.height).clamped(0, 1)) }
+        if now == nil {
+            let colors = pen.colors
+            let wide: Float = switch pen { case .highlight: 0.032 * thick; case .pen: 0.006 * thick; case .hide: 0 }
+            now = Stroke(pts: [at(g.startLocation)], width: wide, color: colors.isEmpty ? 0xFF14171A : colors[tint].0, group: min(0, p.ink.map(\.group).min() ?? 0) - 1)
+        }
+        if now!.box { now!.pts = [now!.pts[0], at(g.location)] } else { now!.pts.append(at(g.location)) }
+    }
+    private func lift(_ s: CGSize) {
+        guard let l = now else { return }; now = nil
+        if l.box { guard let a = l.pts.first, let b = l.pts.last, CGFloat(abs(a.x - b.x)) * s.width >= 3, CGFloat(abs(a.y - b.y)) * s.height >= 3 else { return } }
+        done.append(pen == .highlight ? l.level(Float(s.height / min(s.width, s.height))) : l)
+    }
+}
+
 private struct SignEditor: View {
     let d: Doc, p: Page, close: () -> Void
     @State private var writing = Store.shared.signatures.isEmpty
@@ -273,7 +352,7 @@ private struct SignEditor: View {
 
     /// Signature points are stored in units of its own width, so only position and width are needed to place it.
     private func placed(_ s: CGSize) -> [Stroke] {
-        let r = Float(s.width / s.height), short = Float(s.width / min(s.width, s.height)), g = (p.ink.map(\.group).max() ?? 0) + 1
+        let r = Float(s.width / s.height), short = Float(s.width / min(s.width, s.height)), g = max(0, p.ink.map(\.group).max() ?? 0) + 1
         return (sig ?? []).map { l in Stroke(pts: l.pts.map { Pt(Float(at.x) + ($0.x - 0.5) * wide, Float(at.y) + $0.y * wide * r) }, width: l.width * wide * short, color: color, group: g) }
     }
 
@@ -319,11 +398,7 @@ private struct SignEditor: View {
             }.scrollIndicators(.hidden).scrollClipDisabled()
             HStack(spacing: 4) {
                 Knob(label: "Signature size", value: $wide, range: 0.08...0.95)
-                ForEach(inks, id: \.0) { c, n in
-                    let on = color == c
-                    Button { color = c } label: { Pebble().fill(Color(hex: c & 0xFFFFFF)).overlay { Pebble().strokeBorder(C.faint, lineWidth: 2) }.frame(width: on ? 32 : 22, height: on ? 32 : 22).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                        .buttonStyle(Soft()).accessibilityLabel("\(n) ink").accessibilityAddTraits(on ? .isSelected : [])
-                }
+                ForEach(inks, id: \.0) { c, n in Dab(color: c, name: "\(n) ink", on: color == c) { color = c } }
             }
             Text("Drag it into place. Pinch or slide to change its size.").foregroundStyle(C.soft)
         }
@@ -397,7 +472,7 @@ private struct CropEditor: View {
             }
         }
         .task { let u = Files.src(d.id, p.id); pic = try? await offMain { UIImage(cgImage: try Pictures.decode(u, 1600)) } }
-        .alert("Change the crop?", isPresented: $warn) { Button("Cancel", role: .cancel) {}; Button("Change crop", action: apply) } message: { Text("What you erased or signed on this page will be undone, because it would no longer line up.") }
+        .alert("Change the crop?", isPresented: $warn) { Button("Cancel", role: .cancel) {}; Button("Change crop", action: apply) } message: { Text("What you erased, marked, blacked out or signed on this page will be undone, because it would no longer line up.") }
     }
 
     /// Handles 0-3 are corners; 4-7 are the middles of the sides and move both of their corners.

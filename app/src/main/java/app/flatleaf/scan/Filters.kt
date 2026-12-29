@@ -8,14 +8,22 @@ enum class Filter(val label: String) {
     ORIGINAL("Original"), CLEAN("Clean"), SHADOW("No shadows"), GRAY("Gray"), BW("Black & white"), INK("Save ink")
 }
 
-/** A drawn line. Points are fractions of the page; width is a fraction of the page's shorter side. */
+/**
+ * A drawn line. Points are fractions of the page; width is a fraction of the page's shorter side. A see-through colour is a
+ * highlighter, which leaves print dark. Without a width it is a filled box between its first and last point. Lines made
+ * together share a `group`: above zero for signatures and erasing, below zero for marks.
+ */
 data class Stroke(val pts: List<Pt>, val width: Float, val color: Int = 0, val group: Int = 0) {
+    val box get() = width == 0f
     fun turned() = copy(pts = pts.map { Pt(1 - it.y, it.x) })
 }
 
 object Filters {
-    fun apply(src: Img, f: Filter, bright: Float = 0f, contrast: Float = 0f): Img {
-        val base = if (f == Filter.ORIGINAL) src else paper(src, f)
+    fun apply(src: Img, f: Filter, bright: Float = 0f, contrast: Float = 0f) = adjust(look(src, f), bright, contrast)
+
+    fun look(src: Img, f: Filter): Img = if (f == Filter.ORIGINAL) src else paper(src, f)
+
+    fun adjust(base: Img, bright: Float, contrast: Float): Img {
         if (bright == 0f && contrast == 0f) return base
         val k = if (contrast >= 0) 1 + contrast * 1.2f else 1 + contrast * 0.6f
         val lut = IntArray(256) { ((it - 128) * k + 128 + bright * 80).roundToInt().coerceIn(0, 255) }
@@ -128,18 +136,19 @@ object Filters {
         val clean = FloatArray(1201) { 255 * ((it / 1000f - 0.10f) / 0.80f).coerceIn(0f, 1f).let { t -> t * (0.75f + 0.25f * t) } }
         val gray = FloatArray(1201) { 255 * ((it / 1000f - 0.06f) / 0.86f).coerceIn(0f, 1f) }
         val bw = FloatArray(1201) { 255 * smooth(0.62f, 0.80f, it / 1000f) }
+        // Where each column falls on the light map is the same in every row.
+        val at = IntArray(s.w); val part = FloatArray(s.w)
+        for (x in 0 until s.w) { val fx = ((x + 0.5f) / s.w * l.gw - 0.5f).coerceIn(0f, l.gw - 1f); at[x] = min(fx.toInt(), l.gw - 2); part[x] = fx - at[x] }
         rows(s.h) { y ->
             val fy = ((y + 0.5f) / s.h * l.gh - 0.5f).coerceIn(0f, l.gh - 1f)
             val y0 = min(fy.toInt(), l.gh - 2); val ty = fy - y0
+            fun across(g: FloatArray) = FloatArray(l.gw) { g[y0 * l.gw + it] * (1 - ty) + g[(y0 + 1) * l.gw + it] * ty }
+            val lr = across(l.ch[0]); val lg = across(l.ch[1]); val lb = across(l.ch[2])
             for (x in 0 until s.w) {
-                val fx = ((x + 0.5f) / s.w * l.gw - 0.5f).coerceIn(0f, l.gw - 1f)
-                val x0 = min(fx.toInt(), l.gw - 2); val tx = fx - x0
-                val i = y0 * l.gw + x0
-                fun bg(c: Int): Float { val g = l.ch[c]
-                    return (g[i] * (1 - tx) + g[i + 1] * tx) * (1 - ty) + (g[i + l.gw] * (1 - tx) + g[i + l.gw + 1] * tx) * ty }
+                val x0 = at[x]; val tx = part[x]
                 val p = s.px[y * s.w + x]
                 val r = (p shr 16 and 255).toFloat(); val g = (p shr 8 and 255).toFloat(); val b = (p and 255).toFloat()
-                val br = bg(0); val bgr = bg(1); val bb = bg(2)
+                val br = lr[x0] + (lr[x0 + 1] - lr[x0]) * tx; val bgr = lg[x0] + (lg[x0 + 1] - lg[x0]) * tx; val bb = lb[x0] + (lb[x0 + 1] - lb[x0]) * tx
                 var or: Float; var og: Float; var ob: Float
                 when (f) {
                     Filter.SHADOW -> {
@@ -192,7 +201,8 @@ object Filters {
         val levels = ArrayList<Level>()
         // First level is already half size, which keeps memory use low.
         var cur = Level((s.w + 1) / 2, (s.h + 1) / 2)
-        for (y in 0 until s.h) for (x in 0 until s.w) {
+        // Each row written to is fed by two rows only, so rows can be filled side by side.
+        rows(cur.h) { half -> for (y in half * 2..min(s.h - 1, half * 2 + 1)) for (x in 0 until s.w) {
             val i = y * s.w + x
             if (hole[i]) continue
             val p = s.px[i]
@@ -201,14 +211,15 @@ object Filters {
             val k = 0.002f + lum * lum * lum * lum * lum * lum
             val o = (y / 2 * cur.w + x / 2) * 4
             cur.v[o] += r * k; cur.v[o + 1] += g * k; cur.v[o + 2] += b * k; cur.v[o + 3] += k
-        }
+        } }
         levels += cur
         while (cur.w > 1 || cur.h > 1) {
             val n = Level((cur.w + 1) / 2, (cur.h + 1) / 2)
-            for (y in 0 until cur.h) for (x in 0 until cur.w) {
-                val a = (y * cur.w + x) * 4; val o = (y / 2 * n.w + x / 2) * 4
-                for (c in 0..3) n.v[o + c] += cur.v[a + c]
-            }
+            val from = cur
+            rows(n.h) { half -> for (y in half * 2..min(from.h - 1, half * 2 + 1)) for (x in 0 until from.w) {
+                val a = (y * from.w + x) * 4; val o = (y / 2 * n.w + x / 2) * 4
+                for (c in 0..3) n.v[o + c] += from.v[a + c]
+            } }
             levels += n; cur = n
         }
         fun colour(l: Level, fx: Float, fy: Float, out: FloatArray) {
@@ -220,10 +231,9 @@ object Filters {
                 out[c] = (g(x0, y0) * (1 - tx) + g(x1, y0) * tx) * (1 - ty) + (g(x0, y1) * (1 - tx) + g(x1, y1) * tx) * ty
             }
         }
-        val tmp = FloatArray(3)
         for (k in levels.indices.reversed()) {
             val l = levels[k]
-            for (y in 0 until l.h) for (x in 0 until l.w) {
+            rows(l.h) { y -> val tmp = FloatArray(3); for (x in 0 until l.w) {
                 val o = (y * l.w + x) * 4
                 val wgt = l.v[o + 3]
                 if (k == levels.lastIndex) { for (c in 0..2) l.v[o + c] = if (wgt > 0) l.v[o + c] / wgt else 255f; continue }
@@ -231,13 +241,13 @@ object Filters {
                 // The more trusted bright pixels here, the less is taken from the coarser level.
                 val trust = min(1f, wgt / 1.2f)
                 for (c in 0..2) l.v[o + c] = if (wgt > 0) l.v[o + c] / wgt * trust + tmp[c] * (1 - trust) else tmp[c]
-            }
+            } }
         }
         val out = Img(s.w, s.h, s.px.copyOf())
-        for (y in 0 until s.h) for (x in 0 until s.w) if (hole[y * s.w + x]) {
+        rows(s.h) { y -> val tmp = FloatArray(3); for (x in 0 until s.w) if (hole[y * s.w + x]) {
             colour(levels[0], (x + 0.5f) / 2 - 0.5f, (y + 0.5f) / 2 - 0.5f, tmp)
             out.px[y * s.w + x] = (255 shl 24) or (c8(tmp[0]) shl 16) or (c8(tmp[1]) shl 8) or c8(tmp[2])
-        }
+        } }
         return out
     }
 }

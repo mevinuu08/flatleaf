@@ -152,6 +152,9 @@ struct Glyph: Shape {
     static let pen = Glyph("M4.5,19.5 L5.6,15 L16,4.6 L19.6,8.2 L9.2,18.4 Z")
     static let lock = Glyph("M6,11 H18 V20 H6 Z M8.5,11 V8 A3.5,3.5 0 0 1 15.5,8 V11")
     static let sheet = Glyph("M5,3.8 H19 V20.2 H5 Z M8,7.2 H16 V10.6 H8 Z M8,13.4 H16 V16.8 H8 Z")
+    static let mark = Glyph("M8.5,14.5 L16.5,4 L20.5,7 L12.8,17.6 L8,18.8 Z M3.5,20.5 H20.5")
+    static let print = Glyph("M7,9 V3.8 H17 V9 M7,17 H4 V9 H20 V17 H17 M7,14 H17 V20.2 H7 Z")
+    static let split = Glyph("M4,4 H12 V14 H4 Z M15,12 H20 V20 H12 V17 M15,4.5 H19.5 V9 M19.3,4.7 L15.5,8.5")
     static let merge = Glyph("M4,5 H11 V14 H4 Z M13,10 H20 V19 H13 Z M14,5.5 H17.5 V8 M10,18.5 H6.5 V16")
 }
 

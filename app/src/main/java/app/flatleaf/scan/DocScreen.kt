@@ -103,7 +103,7 @@ fun DocScreen(nav: Nav, d: Doc) {
                     Text("${picked.size} picked", Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.titleLarge)
                 }
             }
-            LazyVerticalGrid(GridCells.Adaptive(148.dp), Modifier.weight(1f).fillMaxWidth(), grid, contentPadding = PaddingValues(22.dp, 0.dp, 22.dp, 150.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            LazyVerticalGrid(GridCells.Adaptive(132.dp), Modifier.weight(1f).fillMaxWidth(), grid, contentPadding = PaddingValues(22.dp, 0.dp, 22.dp, 150.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 item("title", span = { GridItemSpan(maxLineSpan) }) {
                     Column {
                         Row(Modifier.clip(Pebble).clickable(onClickLabel = "Rename") { renaming = true }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -145,8 +145,9 @@ fun DocScreen(nav: Nav, d: Doc) {
         }
         Box(Modifier.align(Alignment.BottomCenter)) {
             if (picked.isNotEmpty()) Dock {
-                Tool(Icons.Send, "Send or save", Modifier.weight(1f)) { sharing = true }
-                if (picked.size == 2) Tool(Icons.Sheet, "On one sheet", Modifier.weight(1f)) { Store.sheet(d.id, picked.toList()); picked = emptySet() }
+                Tool(Icons.Send, "Send", Modifier.weight(1f)) { sharing = true }
+                if (picked.size == 2) Tool(Icons.Sheet, "One sheet", Modifier.weight(1f)) { Store.sheet(d.id, picked.toList()); picked = emptySet() }
+                if (picked.size < d.pages.size) Tool(Icons.Split, "New scan", Modifier.weight(1f)) { Store.copyOut(d.id, picked); picked = emptySet() }
                 Tool(Icons.Trash, "Delete", Modifier.weight(1f)) { val l = picked; picked = emptySet(); if (l.size == d.pages.size) nav.back(); Store.deletePages(d.id, l) }
             } else if (adding) BringIn(bring, { nav.go("camera:${d.id}") }) { adding = false }
             else Dock {
@@ -177,6 +178,9 @@ fun ShareSheet(d: Doc, pages: List<Page>, close: () -> Unit) {
     var paper by rememberSaveable { mutableStateOf(Paper.AUTO) }
     var small by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var locked by remember { mutableStateOf(false) }
+    // Never written down anywhere, so it is gone when this window closes.
+    var password by remember { mutableStateOf("") }
     // Remembered as a path, because Android may close the app while the save window is open.
     var ready by rememberSaveable { mutableStateOf<String?>(null) }
     val usable = pages.filter { it.ready }
@@ -190,9 +194,9 @@ fun ShareSheet(d: Doc, pages: List<Page>, close: () -> Unit) {
             })
         }
     }
-    fun run(then: suspend (List<File>) -> Unit) {
+    fun run(f: Format, key: String? = null, then: suspend (List<File>) -> Unit) {
         busy = true
-        scope.launch { runCatching { then(Export.make(ctx, d, usable, f, paper, small)) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; android.util.Log.e("Flatleaf", "export", it); busy = false; Store.message = "The file could not be made. The phone may be short of space or memory."; close() } }
+        scope.launch { runCatching { then(Export.make(ctx, d, usable, f, paper, small, key)) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; android.util.Log.e("Flatleaf", "export", it); busy = false; Store.message = "The file could not be made. The phone may be short of space or memory."; close() } }
     }
     val soft = MaterialTheme.colorScheme.onSurfaceVariant
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(true), shape = Hill, containerColor = MaterialTheme.colorScheme.surfaceContainer, dragHandle = { Spacer(Modifier.height(30.dp)) }) {
@@ -208,19 +212,28 @@ fun ShareSheet(d: Doc, pages: List<Page>, close: () -> Unit) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { Paper.entries.forEach { p -> Choice(p.label, paper == p) { paper = p } } }
                 Spacer(Modifier.height(6.dp))
             }
+            if (f == Format.PDF) {
+                Tick("Lock it with a password", "Nobody can open the file without it, so keep it somewhere safe.", locked) { locked = it }
+                if (locked) OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().padding(bottom = 6.dp), singleLine = true, label = { Text("Password") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false, keyboardType = androidx.compose.ui.text.input.KeyboardType.Password))
+            }
             if (f != Format.TEXT) Tick("Make it smaller", "Easier to email, with a little less detail.", small) { small = it }
             val waiting = if (pages.any { !it.ready && !it.failed }) "Some pages are still being cleaned up…" else if ((f == Format.TEXT || f == Format.PDF) && pages.any { it.ready && it.text == null && !it.unread }) "Still reading the words…" else null
             if (waiting != null) Text(waiting, Modifier.padding(vertical = 8.dp), color = soft)
             Spacer(Modifier.height(10.dp))
-            val can = !busy && usable.isNotEmpty() && pages.none { !it.ready && !it.failed }
+            val key = password.takeIf { f == Format.PDF && locked }
+            val can = !busy && key != "" && usable.isNotEmpty() && pages.none { !it.ready && !it.failed }
             val gallery = f == Format.IMAGES || f == Format.LONG
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 // Before Android 10 several pictures cannot be saved without an extra permission, so only sending is offered.
-                if (!gallery || Build.VERSION.SDK_INT >= 29 || usable.size == 1 || f == Format.LONG) Press("Save", Modifier.weight(1f), Icons.Save, quiet = true, enabled = can) { run { files ->
+                if (!gallery || Build.VERSION.SDK_INT >= 29 || usable.size == 1 || f == Format.LONG) Press("Save", Modifier.weight(1f), Icons.Save, quiet = true, enabled = can) { run(f, key) { files ->
                     if (gallery && Build.VERSION.SDK_INT >= 29) { Export.gallery(ctx, files); busy = false; Store.message = "Saved to Pictures, in the Flatleaf folder."; close() }
                     else { ready = files[0].path; pick.launch(files[0].name) }
                 } }
-                Press("Send", Modifier.weight(1.2f), Icons.Send, enabled = can || busy, busy = busy) { run { Export.share(ctx, it, f); busy = false; close() } }
+                Press("Send", Modifier.weight(1.2f), Icons.Send, enabled = can || busy, busy = busy) { run(f, key) { Export.share(ctx, it, f); busy = false; close() } }
+            }
+            if (f != Format.TEXT) TextButton({ run(Format.PDF) { Export.print(ctx, it[0], usable.size); busy = false; close() } }, Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp).heightIn(min = 48.dp), enabled = !busy && usable.isNotEmpty() && pages.none { !it.ready && !it.failed }) {
+                Icon(Icons.Print, null, Modifier.size(22.dp)); Spacer(Modifier.width(8.dp)); Text("Print")
             }
         }
     }

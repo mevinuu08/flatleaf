@@ -57,7 +57,8 @@ fun HomeScreen(nav: Nav) {
     BackHandler(importing) { importing = false }
     BackHandler(picked.isNotEmpty()) { picked = emptySet() }
     val q = query.trim()
-    val shown = Store.docs.filter { d -> q.isEmpty() || d.title.contains(q, true) || d.pages.any { it.text?.contains(q, true) == true } }.sortedByDescending { it.modified }
+    val all = Store.docs.toList()
+    val shown = remember(q, all) { all.filter { d -> q.isEmpty() || d.title.contains(q, true) || d.pages.any { it.text?.contains(q, true) == true } }.sortedByDescending { it.modified } }
     val c = MaterialTheme.colorScheme
     val low = low()
 
@@ -77,7 +78,7 @@ fun HomeScreen(nav: Nav) {
             Box(Modifier.weight(1f).fillMaxWidth().imePadding()) {
                 if (Store.docs.isEmpty()) Empty(Modifier.align(Alignment.Center).padding(bottom = if (low) 76.dp else 90.dp))
                 else if (shown.isEmpty()) Text("None of your scans say “$q”.", Modifier.align(Alignment.TopCenter).padding(32.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
-                else LazyVerticalGrid(GridCells.Adaptive(148.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(22.dp, 14.dp, 22.dp, 150.dp), horizontalArrangement = Arrangement.spacedBy(26.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                else LazyVerticalGrid(GridCells.Adaptive(132.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(22.dp, 14.dp, 22.dp, 150.dp), horizontalArrangement = Arrangement.spacedBy(26.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     items(shown, key = { it.id }) { d ->
                         val on = d.id in picked
                         fun flip() { picked = if (on) picked - d.id else picked + d.id; importing = false }
@@ -89,7 +90,7 @@ fun HomeScreen(nav: Nav) {
                             Spacer(Modifier.height(11.dp))
                             Text(d.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text("${count(d.pages.size, "page")}, ${ago(d.modified)}", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
-                            if (q.isNotEmpty()) hit(d, q)?.let { (a, b, e) ->
+                            if (q.isNotEmpty()) remember(d, q) { hit(d, q) }?.let { (a, b, e) ->
                                 Text(buildAnnotatedString { append(a); withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = c.onSurface, background = c.secondaryContainer)) { append(b) }; append(e) }, style = MaterialTheme.typography.bodySmall, maxLines = 3, color = c.onSurfaceVariant)
                             }
                         }
@@ -183,6 +184,8 @@ fun Bar(title: String, back: () -> Unit, actions: @Composable RowScope.() -> Uni
 
 @Composable
 fun SettingsScreen(nav: Nav) {
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { if (it != null) Store.backUp(it) }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) Store.bringBack(it) }
     val secure = LocalContext.current.getSystemService(KeyguardManager::class.java).isDeviceSecure
     val soft = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxSize()) {
@@ -197,7 +200,13 @@ fun SettingsScreen(nav: Nav) {
                 Tick("Lock Flatleaf", if (secure) "Asks for your fingerprint, face or PIN, and hides your pages in the recent apps view." else "Set up a screen lock on this phone first.", Store.lock && secure, secure, 22.dp, Store::chooseLock)
                 if (Store.signatures.isNotEmpty()) TextButton({ Store.keepSignatures(emptyList()) }, Modifier.padding(horizontal = 10.dp)) { Text("Forget ${count(Store.signatures.size, "saved signature")}") }
                 Text("Where your scans are", Modifier.padding(22.dp, 26.dp, 22.dp, 6.dp), style = MaterialTheme.typography.titleMedium)
-                Text("Only on this phone. Flatleaf has no internet access, so it can't upload or back them up. Save a copy of anything you can't lose: removing the app removes its scans.", Modifier.padding(horizontal = 22.dp), style = MaterialTheme.typography.bodyLarge, color = soft)
+                Text("Only on this phone. Flatleaf has no internet access, so it can't upload them. Removing the app removes its scans, so keep a copy of what you can't lose.", Modifier.padding(horizontal = 22.dp), style = MaterialTheme.typography.bodyLarge, color = soft)
+                FlowRow(Modifier.padding(20.dp, 14.dp, 20.dp, 0.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+                    val free = Store.copying == null
+                    Small("Back up all scans", enabled = free && Store.docs.any { it.pages.isNotEmpty() }) { save.launch("Flatleaf backup " + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date()) + ".zip") }
+                    Small("Bring back a backup", enabled = free) { open.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")) }
+                }
+                Text(Store.copying ?: "One file with every scan, for this app on any phone, Android or iPhone. It isn't locked: anyone who has the file can see your pages.", Modifier.padding(22.dp, 10.dp, 22.dp, 0.dp), style = MaterialTheme.typography.bodySmall, color = soft)
                 Text("What it can read", Modifier.padding(22.dp, 20.dp, 22.dp, 6.dp), style = MaterialTheme.typography.titleMedium)
                 Text("Languages written in the Latin alphabet, such as English, French or Turkish.", Modifier.padding(horizontal = 22.dp), style = MaterialTheme.typography.bodyLarge, color = soft)
             }

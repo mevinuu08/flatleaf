@@ -17,7 +17,7 @@ enum Format: String, CaseIterable, Sendable {
 
 enum Export {
     /// Makes the files to share or save, in a temporary folder.
-    static func make(_ d: Doc, _ pages: [Page], _ f: Format, _ paper: Paper, small: Bool) async throws -> [URL] {
+    static func make(_ d: Doc, _ pages: [Page], _ f: Format, _ paper: Paper, small: Bool, password: String? = nil) async throws -> [URL] {
         try await offMain {
             // Each export gets its own folder: the app that received the last one may still be reading it.
             let out = Files.temp("out")
@@ -31,7 +31,7 @@ enum Export {
                 let t = out.appending(path: base + ".pdf")
                 try Data().write(to: t)
                 let h = try FileHandle(forWritingTo: t); defer { try? h.close() }
-                let pdf = try Pdf { try h.write(contentsOf: $0) }
+                let pdf = try Pdf(lock: password.map { try Locked($0) }) { try h.write(contentsOf: $0) }
                 for p in pages {
                     let j = try jpeg(p)
                     guard let s = CGImageSourceCreateWithData(j as CFData, nil), let i = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any],
@@ -94,6 +94,15 @@ enum Export {
         v.popoverPresentationController?.sourceView = top.view
         v.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY - 60, width: 1, height: 1)
         top.present(v, animated: true)
+    }
+
+    /// The system's print window.
+    @MainActor static func print(_ pdf: URL, _ title: String, done: @escaping () -> Void) {
+        let c = UIPrintInteractionController.shared, i = UIPrintInfo.printInfo(); i.jobName = title; c.printInfo = i; c.printingItem = pdf
+        let end: UIPrintInteractionController.CompletionHandler = { _, _, _ in done() }
+        guard let top, UIPrintInteractionController.canPrint(pdf) else { done(); return }
+        let ok = UIDevice.current.userInterfaceIdiom == .pad ? c.present(from: CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY - 60, width: 1, height: 1), in: top.view, animated: true, completionHandler: end) : c.present(animated: true, completionHandler: end)
+        if !ok { done() }
     }
 
     private final class Shelf: NSObject, UIDocumentPickerDelegate {

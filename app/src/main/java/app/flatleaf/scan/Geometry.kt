@@ -106,40 +106,43 @@ object Geometry {
 
     /** Cuts the page out and flattens it. */
     fun warp(src: Img, q: Quad, maxSide: Int = 3000): Img {
-        val c = q.list.map { Pt(it.x * src.w, it.y * src.h) }
+        val c0 = q.list.map { Pt(it.x * src.w, it.y * src.h) }
         fun d(a: Pt, b: Pt) = hypot(a.x - b.x, a.y - b.y).toDouble()
         val full = q.distance(Quad.FULL) < 0.004f
         if (full && max(src.w, src.h) <= maxSide) return src
         val ratio = if (full) src.w.toDouble() / src.h else aspect(q, src.w, src.h)
-        var oh = max(max(d(c[0], c[3]), d(c[1], c[2])), max(d(c[0], c[1]), d(c[3], c[2])) / ratio)
+        var oh = max(max(d(c0[0], c0[3]), d(c0[1], c0[2])), max(d(c0[0], c0[1]), d(c0[3], c0[2])) / ratio)
         var ow = oh * ratio
         val s = min(1.0, maxSide / max(ow, oh))
         ow *= s; oh *= s
         val w = max(16, ow.roundToInt()); val h = max(16, oh.roundToInt())
-        val m = homography(listOf(Pt(0f, 0f), Pt(w.toFloat(), 0f), Pt(w.toFloat(), h.toFloat()), Pt(0f, h.toFloat())), c)
+        val m = homography(listOf(Pt(0f, 0f), Pt(w.toFloat(), 0f), Pt(w.toFloat(), h.toFloat()), Pt(0f, h.toFloat())), c0)
         val out = Img(w, h)
+        val px = src.px; val to = out.px; val sw = src.w; val ex = src.w - 1; val ey = src.h - 1
+        val m0 = m[0]; val m3 = m[3]; val m6 = m[6]
         rows(h) { y ->
             val yy = y + 0.5
+            val u0 = m[1] * yy + m[2]; val v0 = m[4] * yy + m[5]; val z0 = m[7] * yy + 1
             for (x in 0 until w) {
                 val xx = x + 0.5
-                val z = m[6] * xx + m[7] * yy + 1
-                out.px[y * w + x] = sample(src, (m[0] * xx + m[1] * yy + m[2]) / z - 0.5, (m[3] * xx + m[4] * yy + m[5]) / z - 0.5)
+                val k = 1 / (m6 * xx + z0)
+                // Blends the four photo pixels around the spot. Red and blue are carried together in one number.
+                val cx = min(max((m0 * xx + u0) * k - 0.5, 0.0), ex.toDouble()); val cy = min(max((m3 * xx + v0) * k - 0.5, 0.0), ey.toDouble())
+                val x0 = cx.toInt(); val y0 = cy.toInt()
+                val fx = ((cx - x0) * 256).toInt(); val fy = ((cy - y0) * 256).toInt()
+                val i = y0 * sw + x0; val right = if (x0 < ex) 1 else 0; val down = if (y0 < ey) sw else 0
+                val a = px[i]; val b = px[i + right]; val c = px[i + down]; val d = px[i + down + right]
+                val wd = fx * fy; val wb = (fx shl 8) - wd; val wc = (fy shl 8) - wd; val wa = 65536 - wb - wc - wd
+                val rb = pair(a) * wa + pair(b) * wb + pair(c) * wc + pair(d) * wd + HALVES
+                val g = (a shr 8 and 255) * wa + (b shr 8 and 255) * wb + (c shr 8 and 255) * wc + (d shr 8 and 255) * wd + 32768
+                to[y * w + x] = (255 shl 24) or ((rb ushr 48).toInt() shl 16) or (g ushr 16 shl 8) or ((rb ushr 16).toInt() and 255)
             }
         }
         return out
     }
 
-    private fun sample(s: Img, x: Double, y: Double): Int {
-        val cx = x.coerceIn(0.0, s.w - 1.0); val cy = y.coerceIn(0.0, s.h - 1.0)
-        val x0 = cx.toInt(); val y0 = cy.toInt()
-        val x1 = min(x0 + 1, s.w - 1); val y1 = min(y0 + 1, s.h - 1)
-        val fx = ((cx - x0) * 256).toInt(); val fy = ((cy - y0) * 256).toInt()
-        val a = s.px[y0 * s.w + x0]; val b = s.px[y0 * s.w + x1]
-        val c = s.px[y1 * s.w + x0]; val d = s.px[y1 * s.w + x1]
-        val wa = (256 - fx) * (256 - fy); val wb = fx * (256 - fy); val wc = (256 - fx) * fy; val wd = fx * fy
-        fun ch(sh: Int) = ((a shr sh and 255) * wa + (b shr sh and 255) * wb + (c shr sh and 255) * wc + (d shr sh and 255) * wd + 32768) shr 16
-        return (255 shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
-    }
+    private const val HALVES = (32768L shl 32) or 32768L
+    @Suppress("NOTHING_TO_INLINE") private inline fun pair(p: Int): Long = ((p ushr 16 and 255).toLong() shl 32) or (p and 255).toLong()
 
     /** Turns the picture clockwise by a number of quarter turns. */
     fun rotate(s: Img, quarter: Int): Img {

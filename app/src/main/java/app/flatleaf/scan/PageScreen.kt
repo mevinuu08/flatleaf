@@ -44,7 +44,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-private enum class Mode { VIEW, LOOK, ERASE, SIGN }
+private enum class Mode { VIEW, LOOK, ERASE, MARK, SIGN }
 
 @Composable
 fun PageScreen(nav: Nav, d: Doc, start: String) {
@@ -57,6 +57,7 @@ fun PageScreen(nav: Nav, d: Doc, start: String) {
         when (mode) {
             Mode.LOOK -> LookEditor(d, p) { mode = Mode.VIEW }
             Mode.ERASE -> EraseEditor(d, p) { mode = Mode.VIEW }
+            Mode.MARK -> MarkEditor(d, p) { mode = Mode.VIEW }
             Mode.SIGN -> SignEditor(d, p) { mode = Mode.VIEW }
             Mode.VIEW -> {
                 Bar(if (d.pages.size == 1) d.title else "${i + 1} of ${d.pages.size}", nav::back) {
@@ -69,7 +70,7 @@ fun PageScreen(nav: Nav, d: Doc, start: String) {
                 // Offered only when there is something to take back.
                 Row(Modifier.fillMaxWidth(), Arrangement.Center) {
                     if (p.erase.isNotEmpty()) TextButton({ Store.edit(d.id, p.id, true) { q -> q.copy(erase = q.erase.filter { it.group != q.erase.last().group }) } }, enabled = p.ready) { Icon(Icons.Undo, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Undo erase") }
-                    if (p.ink.isNotEmpty()) TextButton({ Store.edit(d.id, p.id, false) { q -> q.copy(ink = q.ink.filter { it.group != q.ink.last().group }) } }, enabled = p.ready) { Icon(Icons.Undo, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Remove signature") }
+                    if (p.ink.isNotEmpty()) TextButton({ Store.edit(d.id, p.id, p.ink.any { it.group == p.ink.last().group && it.box }) { q -> q.copy(ink = q.ink.filter { it.group != q.ink.last().group }) } }, enabled = p.ready) { Icon(Icons.Undo, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text(if (p.ink.last().group < 0) "Undo mark" else "Remove signature") }
                 }
                 Dock {
                     val m = Modifier.weight(1f)
@@ -77,6 +78,7 @@ fun PageScreen(nav: Nav, d: Doc, start: String) {
                     Tool(Icons.Filter, "Look", m) { mode = Mode.LOOK }
                     Tool(Icons.Turn, "Turn", m) { Store.turn(d.id, p.id) }
                     Tool(Icons.Erase, "Erase", m) { mode = Mode.ERASE }
+                    Tool(Icons.Mark, "Mark", m) { mode = Mode.MARK }
                     Tool(Icons.Sign, "Sign", m) { mode = Mode.SIGN }
                 }
             }
@@ -167,8 +169,11 @@ private fun ColumnScope.LookEditor(d: Doc, p: Page, close: () -> Unit) {
         minis = withContext(Dispatchers.Default) { val s = Geometry.shrink(b, 260); Filter.entries.associateWith { Store.bitmap(Filters.apply(s, it)).asImageBitmap() } }
     }
     LaunchedEffect(Unit) {
-        snapshotFlow { listOf(base, f, br, co) }.collectLatest { val b = base ?: return@collectLatest
-            pic = withContext(Dispatchers.Default) { Store.bitmap(Filters.apply(b, f, br, co)).also { android.graphics.Canvas(it).ink(p.ink, it.width, it.height) }.asImageBitmap() } }
+        // The look is worked out once; moving a slider only changes its brightness and contrast.
+        var made: Pair<Filter, Img>? = null
+        snapshotFlow { listOf(base, f, br, co) }.collectLatest { val b = base ?: return@collectLatest; val look = f; val x = br; val y = co
+            val l = made?.takeIf { it.first == look }?.second ?: withContext(Dispatchers.Default) { Filters.look(b, look) }.also { made = look to it }
+            pic = withContext(Dispatchers.Default) { Store.bitmap(Filters.adjust(l, x, y)).also { android.graphics.Canvas(it).ink(p.ink, it.width, it.height) }.asImageBitmap() } }
     }
     EditBar("Look", close, all || f != p.filter || br != p.bright || co != p.contrast) {
         (if (all) d.pages.map { it.id } else listOf(p.id)).forEach { id -> Store.edit(d.id, id, false) { it.copy(filter = f, bright = br, contrast = co) } }; close()
@@ -232,6 +237,63 @@ private fun ColumnScope.EraseEditor(d: Doc, p: Page, close: () -> Unit) {
     } }
 }
 
+private enum class Pen(val label: String, val note: String, val colors: List<Pair<Int, String>>) {
+    HIGHLIGHT("Highlight", "Draw along a line of print. It straightens itself.", listOf(0x80FFE14D.toInt() to "Yellow", 0x80B4EB82.toInt() to "Green", 0x80FFB3CC.toInt() to "Pink")),
+    PEN("Pen", "Write or draw with your finger.", Inks),
+    HIDE("Black out", "Drag a box over what nobody should see. What you send won't have it, but the photo kept in the app does.", emptyList()),
+}
+
+@Composable
+private fun ColumnScope.MarkEditor(d: Doc, p: Page, close: () -> Unit) {
+    var pen by remember { mutableStateOf(Pen.HIGHLIGHT) }
+    var tint by remember { mutableIntStateOf(0) }
+    var thick by remember { mutableFloatStateOf(1f) }
+    val done = remember { mutableStateListOf<Stroke>() }
+    var now by remember { mutableStateOf<Stroke?>(null) }
+    val group = remember { min(0, p.ink.minOfOrNull { it.group } ?: 0) - 1 }
+    val pic = picture(if (p.rev > 0) Store.outFile(d.id, p) else null, 1400)
+    EditBar("Mark", close, done.isNotEmpty() && p.ready, { done.removeAt(done.lastIndex) }) {
+        // What is under a box must also go from the words that can be searched, so the page is read again.
+        val l = done.toList(); Store.edit(d.id, p.id, l.any { it.box }) { it.copy(ink = it.ink + l) }; close()
+    }
+    Split({ m -> Fit(pic, m) { w, h ->
+        Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Draw on the page" }.pointerInput(w, h) {
+            awaitEachGesture {
+                val a = awaitFirstDown(); a.consume()
+                fun at(o: Offset) = Pt((o.x / w).coerceIn(0f, 1f), (o.y / h).coerceIn(0f, 1f))
+                val wide = when (pen) { Pen.HIGHLIGHT -> .032f * thick; Pen.PEN -> .006f * thick; Pen.HIDE -> 0f }
+                val color = pen.colors.getOrNull(tint)?.first ?: 0xFF14171A.toInt()
+                var s = Stroke(listOf(at(a.position)), wide, color, group); now = s
+                while (true) { val e = awaitPointerEvent().changes.first(); if (!e.pressed) break; if (e.positionChanged()) { s = s.copy(pts = if (s.box) listOf(s.pts[0], at(e.position)) else s.pts + at(e.position)); now = s; e.consume() } }
+                now = null
+                if (s.box) { val b = s.pts.last(); if (kotlin.math.abs(b.x - s.pts[0].x) * w < 6 || kotlin.math.abs(b.y - s.pts[0].y) * h < 6) return@awaitEachGesture }
+                done += if (pen == Pen.HIGHLIGHT) s.level(h / min(w, h)) else s
+            }
+        }) { drawIntoCanvas { it.nativeCanvas.ink(done + listOfNotNull(now), w.toInt(), h.toInt()) } }
+    } }) { Column(Modifier.padding(horizontal = 20.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { Pen.entries.forEach { o -> Choice(o.label, pen == o) { pen = o; tint = 0 } } }
+        Text(pen.note, Modifier.padding(top = 10.dp), minLines = 2, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // The same height for every pen, so that the page stays put while switching.
+        if (pen == Pen.HIDE) Spacer(Modifier.height(44.dp)) else Row(verticalAlignment = Alignment.CenterVertically) {
+            Knob(thick, "Thickness", Modifier.weight(1f), .4f..2.6f) { thick = it }
+            pen.colors.forEachIndexed { i, (c, n) -> Dab(c, "$n ${if (pen == Pen.PEN) "ink" else "highlighter"}", tint == i) { tint = i } }
+        }
+    } }
+}
+
+/** A highlighter stroke that hardly rises or falls is laid straight along the line of print. `tall` is the page's height in units of its shorter side. */
+fun Stroke.level(tall: Float): Stroke {
+    val y0 = pts.minOf { it.y }; val y1 = pts.maxOf { it.y }
+    if (pts.size < 2 || (y1 - y0) * tall > width * 1.2f) return this
+    val y = (y0 + y1) / 2
+    return copy(pts = listOf(Pt(pts.minOf { it.x }, y), Pt(pts.maxOf { it.x }, y)))
+}
+
+/** A colour to pick. */
+@Composable
+private fun Dab(c: Int, name: String, on: Boolean, pick: () -> Unit) =
+    Box(Modifier.padding(start = 4.dp).size(44.dp).clip(Pebble).clickable(onClick = pick).semantics { contentDescription = name; selected = on }, Alignment.Center) { Box(Modifier.size(if (on) 32.dp else 22.dp).clip(Pebble).background(Color(c or (255 shl 24))).border(2.dp, MaterialTheme.colorScheme.surfaceVariant, Pebble)) }
+
 private val Inks = listOf(0xFF14171A.toInt() to "Black", 0xFF1B3A9C.toInt() to "Blue", 0xFFB3261E.toInt() to "Red")
 
 @Composable
@@ -245,7 +307,7 @@ private fun ColumnScope.SignEditor(d: Doc, p: Page, close: () -> Unit) {
     val pic = picture(if (p.rev > 0) Store.outFile(d.id, p) else null, 1400)
     // Signature points are stored in units of its own width, so only position and width are needed to place it.
     fun placed(w: Float, h: Float): List<Stroke> = sig.orEmpty().map { s ->
-        Stroke(s.pts.map { Pt(at.x + (it.x - 0.5f) * wide, at.y + it.y * wide * w / h) }, s.width * wide * w / min(w, h), color, (p.ink.maxOfOrNull { it.group } ?: 0) + 1)
+        Stroke(s.pts.map { Pt(at.x + (it.x - 0.5f) * wide, at.y + it.y * wide * w / h) }, s.width * wide * w / min(w, h), color, max(0, p.ink.maxOfOrNull { it.group } ?: 0) + 1)
     }
     EditBar("Sign", close, pic != null && sig != null) { val s = placed(pic!!.width.toFloat(), pic.height.toFloat()); Store.edit(d.id, p.id, false) { it.copy(ink = it.ink + s) }; close() }
     Split({ m -> Fit(pic, m) { w, h ->
@@ -270,7 +332,7 @@ private fun ColumnScope.SignEditor(d: Doc, p: Page, close: () -> Unit) {
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Knob(wide, "Signature size", Modifier.weight(1f), 0.08f..0.95f) { wide = it }
-            Inks.forEach { (c, n) -> Box(Modifier.padding(start = 4.dp).size(44.dp).clip(Pebble).clickable { color = c }.semantics { contentDescription = "$n ink"; selected = color == c }, Alignment.Center) { Box(Modifier.size(if (color == c) 32.dp else 22.dp).clip(Pebble).background(Color(c)).border(2.dp, MaterialTheme.colorScheme.surfaceVariant, Pebble)) } }
+            Inks.forEach { (c, n) -> Dab(c, "$n ink", color == c) { color = c } }
         }
         Text("Drag it into place. Pinch or slide to change its size.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     } }
@@ -361,5 +423,5 @@ fun CropScreen(nav: Nav, d: Doc, p: Page) {
             Tool(Icons.Photos, "Whole photo", Modifier.weight(1f)) { q = Quad.FULL }
         }
     }
-    if (warn) Ask("Change the crop?", "What you erased or signed on this page will be undone, because it would no longer line up.", "Change crop", { warn = false }, ::apply)
+    if (warn) Ask("Change the crop?", "What you erased, marked, blacked out or signed on this page will be undone, because it would no longer line up.", "Change crop", { warn = false }, ::apply)
 }

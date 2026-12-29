@@ -13,7 +13,7 @@ enum class Paper(val label: String, val w: Float, val h: Float) {
 }
 
 /** Writes a PDF of JPEG pages with recognised words laid invisibly on top, so it can be searched and copied from. */
-class Pdf(out: OutputStream) {
+class Pdf(out: OutputStream, private val lock: Locked? = null) {
     private val o = out.buffered()
     private var pos = 0L
     private val offsets = ArrayList<Long>()
@@ -23,7 +23,10 @@ class Pdf(out: OutputStream) {
     private fun put(s: String) = put(s.toByteArray(Charsets.ISO_8859_1))
     private fun reserve(): Int { offsets.add(-1); return offsets.size }
     private fun obj(id: Int, body: String) { offsets[id - 1] = pos; put("$id 0 obj\n$body\nendobj\n") }
-    private fun stream(id: Int, dict: String, data: ByteArray) {
+    /** Text inside the file's own notes. In a locked file it has to be locked as well. */
+    private fun text(b: ByteArray) = "<" + Locked.hex(lock?.lock(b) ?: b) + ">"
+    private fun stream(id: Int, dict: String, plain: ByteArray) {
+        val data = lock?.lock(plain) ?: plain
         offsets[id - 1] = pos
         put("$id 0 obj\n<<$dict/Length ${data.size}>>\nstream\n"); put(data); put("\nendstream\nendobj\n")
     }
@@ -31,11 +34,11 @@ class Pdf(out: OutputStream) {
     private val catalog: Int; private val tree: Int; private val font: Int; private val info: Int
 
     init {
-        put("%PDF-1.5\n%\u00e2\u00e3\u00cf\u00d3\n")
+        put("%PDF-1.${if (lock == null) 5 else 7}\n%\u00e2\u00e3\u00cf\u00d3\n")
         catalog = reserve(); tree = reserve(); font = reserve(); info = reserve()
         val cid = reserve(); val uni = reserve(); val desc = reserve()
         obj(font, "<</Type/Font/Subtype/Type0/BaseFont/Hidden/Encoding/Identity-H/DescendantFonts[$cid 0 R]/ToUnicode $uni 0 R>>")
-        obj(cid, "<</Type/Font/Subtype/CIDFontType2/BaseFont/Hidden/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/DW 500/FontDescriptor $desc 0 R>>")
+        obj(cid, "<</Type/Font/Subtype/CIDFontType2/BaseFont/Hidden/CIDSystemInfo<</Registry ${text("Adobe".toByteArray())}/Ordering ${text("Identity".toByteArray())}/Supplement 0>>/DW 500/FontDescriptor $desc 0 R>>")
         obj(desc, "<</Type/FontDescriptor/FontName/Hidden/Flags 4/FontBBox[0 0 500 1000]/ItalicAngle 0/Ascent 800/Descent -200/CapHeight 700/StemV 80>>")
         // Character codes are UTF-16 units, mapped to themselves 256 at a time (a range may not cross a high byte).
         val map = StringBuilder("/CIDInit/ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName/Hidden def\n/CMapType 2 def\n1 begincodespacerange\n<0000><FFFF>\nendcodespacerange\n")
@@ -62,9 +65,7 @@ class Pdf(out: OutputStream) {
             words.forEachIndexed { i, wd ->
                 val size = max(1f, wd.h * ih)
                 val last = words.getOrNull(i + 1)?.line != wd.line
-                val hex = StringBuilder()
-                for (ch in wd.text) hex.append("%04X".format(ch.code))
-                if (!last) hex.append("0020")
+                val hex = Locked.hex((if (last) wd.text else wd.text + " ").toByteArray(Charsets.UTF_16BE))
                 val scale = wd.w * iw / (wd.text.length * 0.5f * size) * 100
                 c.append("/F ${n(size)} Tf ${n(scale)} Tz 1 0 0 1 ${n(x0 + wd.x * iw)} ${n(y0 + (1 - wd.y - wd.h * 0.8f) * ih)} Tm <$hex> Tj\n")
             }
@@ -79,12 +80,13 @@ class Pdf(out: OutputStream) {
 
     fun finish(title: String) {
         obj(tree, "<</Type/Pages/Count ${pages.size}/Kids[${pages.joinToString(" ") { "$it 0 R" }}]>>")
-        obj(catalog, "<</Type/Catalog/Pages $tree 0 R>>")
-        obj(info, "<</Title<FEFF${title.map { "%04X".format(it.code) }.joinToString("")}>/Producer(Flatleaf)>>")
+        obj(catalog, "<</Type/Catalog/Pages $tree 0 R${if (lock == null) "" else "/Extensions<</ADBE<</BaseVersion/1.7/ExtensionLevel 8>>>>"}>>")
+        obj(info, "<</Title ${text(byteArrayOf(-2, -1) + title.toByteArray(Charsets.UTF_16BE))}/Producer ${text("Flatleaf".toByteArray())}>>")
+        val encrypt = lock?.let { l -> reserve().also { obj(it, l.entry) } }
         val xref = pos
         put("xref\n0 ${offsets.size + 1}\n0000000000 65535 f \n")
         for (off in offsets) put("%010d 00000 n \n".format(Locale.ROOT, off))
-        put("trailer\n<</Size ${offsets.size + 1}/Root $catalog 0 R/Info $info 0 R>>\nstartxref\n$xref\n%%EOF\n")
+        put("trailer\n<</Size ${offsets.size + 1}/Root $catalog 0 R/Info $info 0 R${if (lock == null) "" else "/Encrypt $encrypt 0 R/ID[<${Locked.hex(lock.id)}><${Locked.hex(lock.id)}>]"}>>\nstartxref\n$xref\n%%EOF\n")
         o.flush()
     }
 

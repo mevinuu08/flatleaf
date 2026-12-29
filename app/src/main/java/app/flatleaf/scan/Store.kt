@@ -3,6 +3,9 @@ package app.flatleaf.scan
 import androidx.compose.runtime.mutableIntStateOf
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -10,6 +13,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.drawable.Icon
 import android.graphics.pdf.PdfRenderer
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
@@ -28,6 +32,7 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -71,7 +76,13 @@ data class Page(
 data class Doc(val id: String, val title: String, val autoTitle: Boolean, val created: Long, val modified: Long, val pages: List<Page>)
 
 class App : Application() {
-    override fun onCreate() { super.onCreate(); Store.start(this) }
+    override fun onCreate() {
+        super.onCreate(); Store.start(this)
+        Store.scope.launch(Dispatchers.IO) { runCatching {
+            getSystemService(ShortcutManager::class.java).dynamicShortcuts = listOf(ShortcutInfo.Builder(this@App, "scan").setShortLabel("Scan").setIcon(Icon.createWithResource(this@App, R.drawable.ic_scan))
+                .setIntent(Intent(SCAN, null, this@App, MainActivity::class.java)).build())
+        } }
+    }
 }
 
 /** All documents. State is changed on the main thread only; pictures are made one at a time in the background. */
@@ -102,7 +113,9 @@ object Store {
     private lateinit var app: Application
     private lateinit var root: File
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** Drawing and reading each go one page at a time, but side by side: the next page is drawn while the last is read. */
     private val work = Mutex()
+    private val reading = Mutex()
     private val disk = Mutex()
     private val prefs by lazy { app.getSharedPreferences("settings", Context.MODE_PRIVATE) }
     private val reader by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
@@ -118,14 +131,14 @@ object Store {
                 // Exports stay for a day in case another app is still sending them.
                 File(a.cacheDir, "out").listFiles().orEmpty().filter { System.currentTimeMillis() - it.lastModified() > 86_400_000 }.forEach { it.deleteRecursively() }
                 a.cacheDir.listFiles().orEmpty().filter { it.isFile && (it.name.startsWith("import") || it.name.startsWith("shot")) }.forEach { it.delete() }
-                root.listFiles().orEmpty().mapNotNull { d ->
+                root.listFiles().orEmpty().toList().parallelStream().map { d: File ->
                     // Photos whose scan was never saved, or was deleted. An unreadable scan is left alone.
-                    if (File(d, GONE).exists() || d.list().orEmpty().none { it.startsWith("doc.json") }) { d.deleteRecursively(); return@mapNotNull null }
+                    if (File(d, GONE).exists() || d.list().orEmpty().none { it.startsWith("doc.json") }) { d.deleteRecursively(); return@map null }
                     runCatching { readDoc(JSONObject(AtomicFile(File(d, "doc.json")).readFully().decodeToString())) }
                         .onFailure { Log.w("Flatleaf", "cannot read ${d.name}", it) }.getOrNull()
                         // Files of deleted pages, if the app was closed before they were removed.
                         ?.also { doc -> val keep = doc.pages.map { it.id }.toSet(); d.listFiles().orEmpty().filter { !it.name.startsWith("doc.json") && it.name.substringBefore('.') !in keep }.forEach { it.delete() } }
-                }.sortedByDescending { it.modified }
+                }.toArray().filterIsInstance<Doc>().sortedByDescending { it.modified }
             }
             docs.addAll(saved); loaded = true
             saved.forEach { d -> d.pages.forEach { p -> if (!p.ready || p.text == null) make(d.id, p.id) } }
@@ -151,16 +164,20 @@ object Store {
     fun keepSignatures(s: List<List<Stroke>>) { signatures = s; prefs.edit().putString("signatures", JSONArray(s.map { json(it) }).toString()).apply() }
 
     // Changes to documents
+    /** What each saved file holds. Used under `disk` only. */
+    private val written = HashMap<String, Doc>()
     private fun put(d: Doc) {
         val i = docs.indexOfFirst { it.id == d.id }
         if (i >= 0) docs[i] = d else docs.add(0, d)
         scope.launch(Dispatchers.IO) { disk.withLock {
             // Always write the newest state, whatever order the writes run in.
             val now = withContext(Dispatchers.Main) { doc(d.id) } ?: return@withLock
+            // Several changes in a row are saved once.
+            if (written[d.id] === now) return@withLock
             runCatching {
                 dir(d.id).mkdirs()
                 val f = AtomicFile(File(dir(d.id), "doc.json")); val o = f.startWrite()
-                try { o.write(json(now).toString().toByteArray()); f.finishWrite(o) } catch (e: Exception) { f.failWrite(o); throw e }
+                try { o.write(json(now).toString().toByteArray()); f.finishWrite(o); written[d.id] = now } catch (e: Exception) { f.failWrite(o); throw e }
             }.onFailure { Log.e("Flatleaf", "save failed", it); withContext(Dispatchers.Main) { message = "Could not save. Is the phone's storage full?" } }
         } }
     }
@@ -206,8 +223,14 @@ object Store {
     /** Removes documents for good. */
     private fun drop(ids: Collection<String>) {
         docs.removeAll { it.id in ids }
-        scope.launch(Dispatchers.IO) { disk.withLock { ids.forEach { dir(it).deleteRecursively() } } }
+        scope.launch(Dispatchers.IO) { disk.withLock { ids.forEach { dir(it).deleteRecursively(); written.remove(it) } } }
     }
+
+    /** Runs `f` while no page is being drawn, read or saved, so that files can be copied safely. */
+    private suspend fun <T> still(f: () -> T): T = work.withLock { reading.withLock { withContext(Dispatchers.IO) { disk.withLock { f() } } } }
+
+    /** Pages whose files were just copied to `doc`. One that was drawn anew in the meantime has to be drawn there too. */
+    private fun there(doc: String, l: List<Page>) = l.map { if (it.ready && !outFile(doc, it).exists()) it.copy(ready = false) else it }
 
     /** Puts the pages of the later documents after those of the first. */
     fun merge(ids: List<String>) = scope.launch {
@@ -215,15 +238,71 @@ object Store {
         settle()
         val all = ids.mapNotNull { doc(it) }
         val first = all.firstOrNull() ?: return@launch
-        val ok = work.withLock { withContext(Dispatchers.IO) { disk.withLock { runCatching {
+        val ok = still { runCatching {
             for (d in all.drop(1)) for (f in dir(d.id).listFiles().orEmpty()) if (!f.name.startsWith("doc.json")) f.copyTo(File(dir(first.id), f.name), true)
-        }.isSuccess } } }
+        }.isSuccess }
         if (!ok) { message = "Could not merge. Nothing was changed."; return@launch }
         val now = doc(first.id) ?: return@launch
         val rest = all.drop(1).mapNotNull { doc(it.id) }
-        put(now.copy(pages = now.pages + rest.flatMap { it.pages }, modified = System.currentTimeMillis()))
-        rest.flatMap { it.pages }.filter { !it.ready || it.text == null }.forEach { make(first.id, it.id) }
+        val more = there(first.id, rest.flatMap { it.pages })
+        put(now.copy(pages = now.pages + more, modified = System.currentTimeMillis()))
+        more.filter { !it.ready || it.text == null }.forEach { make(first.id, it.id) }
         drop(rest.map { it.id }); message = "Combined into “${first.title}”."
+    }
+
+    /** Puts copies of some pages in a scan of their own. */
+    fun copyOut(doc: String, ids: Collection<String>) = scope.launch {
+        val id = newId()
+        val ok = still { runCatching {
+            dir(id).mkdirs()
+            for (f in dir(doc).listFiles().orEmpty()) if (f.name.substringBefore('.') in ids) f.copyTo(File(dir(id), f.name), true)
+        }.onFailure { Log.e("Flatleaf", "copy", it) }.isSuccess }
+        val d = doc(doc); val pages = there(id, d?.pages.orEmpty().filter { it.id in ids }); val now = System.currentTimeMillis()
+        if (!ok || d == null || pages.isEmpty()) { message = "Could not copy the pages. Is the phone's storage full?"; drop(listOf(id)); return@launch }
+        put(Doc(id, d.title.take(112) + ", part", false, now, now, pages)); message = "Copied to a new scan."
+        pages.filter { !it.ready || it.text == null }.forEach { make(id, it.id) }
+    }
+
+    // Keeping a copy of everything
+    /** What a backup is busy with, or null. */
+    var copying by mutableStateOf<String?>(null); private set
+
+    fun backUp(to: Uri) = scope.launch {
+        if (copying != null) return@launch
+        settle(); val all = docs.filter { it.pages.isNotEmpty() }; copying = "Backing up…"
+        val r = runCatching { withContext(Dispatchers.IO) { app.contentResolver.openOutputStream(to, "wt")!!.use { o ->
+            Backup.write(o, all, { d, p -> listOf(srcFile(d, p.id) to "${p.id}.src.jpg", wordFile(d, p.id) to "${p.id}.words.json").filter { (f, _) -> f.exists() && (p.text != null || f.name.endsWith("jpg")) } },
+                { json(it).toString() }) { i -> scope.launch { if (copying != null) copying = "Backing up ${i + 1} of ${all.size}…" } }
+        } } }
+        copying = null
+        r.onFailure { Log.e("Flatleaf", "backup", it); withContext(Dispatchers.IO) { runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, to) } } }
+        message = if (r.isSuccess) "Backed up ${count(all.size, "scan")}." else "The backup could not be saved. Is there enough space?"
+    }
+
+    fun bringBack(from: Uri) = scope.launch {
+        if (copying != null) return@launch
+        settle(); copying = "Reading the backup…"
+        var new = 0; var same = 0; var bad = 0
+        // A scan deleted a moment ago may still be on its way out.
+        repeat(100) { if (withContext(Dispatchers.IO) { disk.withLock { root.list().orEmpty().any { File(dir(it), GONE).exists() } } }) delay(50) }
+        val r = runCatching { withContext(Dispatchers.IO) { app.contentResolver.openInputStream(from)!!.use { i ->
+            val here = withContext(Dispatchers.Main) { docs.map { it.id }.toSet() }
+            Backup.read(i, { id -> (id !in here).also { if (!it) same++ } }, { d, n -> dir(d).mkdirs(); File(dir(d), n) }) { id, text ->
+                // Drawn again from the photos, whatever the backup says about finished pages.
+                runCatching { readDoc(JSONObject(text)).let { d -> d.copy(id = id, pages = d.pages.filter { srcFile(id, it.id).exists() }.map { it.copy(ready = false, rev = 0) }) }.also { check(it.pages.isNotEmpty()) } }
+                    .onSuccess { d -> new++; val n = new; scope.launch { put(d); copying = "Brought back $n…"; d.pages.forEach { make(d.id, it.id) } } }
+                    .onFailure { Log.w("Flatleaf", "backup scan", it); bad++; dir(id).deleteRecursively() }
+            }
+        } } }
+        copying = null; r.onFailure { Log.w("Flatleaf", "restore", it) }
+        message = when {
+            r.exceptionOrNull() is Backup.NotOurs -> "That file is not a Flatleaf backup."
+            r.isFailure && new == 0 -> "The backup could not be read. It may be damaged, or the phone may be full."
+            r.isFailure || bad > 0 -> "Brought back ${count(new, "scan")}. The rest of the backup is damaged, or the phone is full."
+            new == 0 -> "Everything in that backup is already here."
+            same > 0 -> "Brought back ${count(new, "scan")}. The other $same ${if (same == 1) "was" else "were"} already here."
+            else -> "Brought back ${count(new, "scan")}."
+        }
     }
 
     fun deletePages(doc: String, ids: Collection<String>) {
@@ -375,11 +454,19 @@ object Store {
                 }
             }
         }
-        work.withLock { read(doc, id) }
+        reading.withLock { read(doc, id) }
     }
 
+    /** The last page drawn, before its look, so that trying another look or signing it does not start from the photo again. */
+    private var kept: Pair<List<Any>, java.lang.ref.SoftReference<Img>>? = null
+
     private fun render(doc: String, p: Page): Page {
-        var i = base(BitmapFactory.decodeFile(srcFile(doc, p.id).path) ?: error("no photo"), p, 3000)
+        val key = listOf(doc, p.id, p.quad, p.turn, p.erase)
+        val flat = kept?.takeIf { it.first == key }?.second?.get() ?: run {
+            kept = null
+            base(img(BitmapFactory.decodeFile(srcFile(doc, p.id).path) ?: error("no photo"), true), p, 3000).also { kept = key to java.lang.ref.SoftReference(it) }
+        }
+        var i = flat
         i = Filters.apply(i, p.filter, p.bright, p.contrast)
         val b = bitmap(i)
         Canvas(b).ink(p.ink, b.width, b.height)
@@ -387,14 +474,16 @@ object Store {
         save(b, outFile(doc, n), 88)
         val k = min(1f, 520f / max(b.width, b.height))
         save(Bitmap.createScaledBitmap(b, max(1, (b.width * k).toInt()), max(1, (b.height * k).toInt()), true), thumbFile(doc, n), 85)
+        // Large pictures are given back at once: waiting for Android to notice them doubles the memory needed.
+        b.recycle()
         return n
     }
 
     /** The page flattened, turned and erased, before its look is applied. */
-    fun base(src: Bitmap, p: Page, side: Int): Img = Filters.erase(Geometry.rotate(Geometry.warp(img(src), p.quad, side), p.turn), p.erase)
+    private fun base(src: Img, p: Page, side: Int): Img = Filters.erase(Geometry.rotate(Geometry.warp(src, p.quad, side), p.turn), p.erase)
 
     suspend fun preview(doc: String, p: Page, side: Int): Img = withContext(Dispatchers.Default) {
-        base(decode(srcFile(doc, p.id), side * 2)!!, p, side)
+        base(img(decode(srcFile(doc, p.id), side * 2)!!, true), p, side)
     }
 
     private suspend fun read(doc: String, id: String) {
@@ -403,15 +492,17 @@ object Store {
         val words = runCatching {
             val b = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(outFile(doc, p).path) }
             val t = suspendCancellableCoroutine { c -> reader.process(InputImage.fromBitmap(b, 0)).addOnSuccessListener { c.resume(it) }.addOnFailureListener { c.resumeWithException(it) } }
+            val bw = b.width.toFloat(); val bh = b.height.toFloat(); b.recycle()
             var line = -1
             t.textBlocks.flatMap { it.lines }.flatMap { l -> line++
-                l.elements.mapNotNull { e -> e.boundingBox?.let { r -> Word(e.text, r.left / b.width.toFloat(), r.top / b.height.toFloat(), r.width() / b.width.toFloat(), r.height() / b.height.toFloat(), line) } } }
+                l.elements.mapNotNull { e -> e.boundingBox?.let { r -> Word(e.text, r.left / bw, r.top / bh, r.width() / bw, r.height() / bh, line) } } }
         }.onFailure { Log.e("Flatleaf", "read", it) }.getOrNull()
         val now = page(doc, id) ?: return
-        if (now.edits() != p.edits()) return
+        // Edited while it was being read: it will be read again.
+        if (!now.ready || now.rev != p.rev) return
         if (words == null) { set(doc, id, false) { it.copy(unread = true) }; return }
         withContext(Dispatchers.IO) { runCatching { wordFile(doc, id).writeText(JSONArray(words.map { JSONArray(listOf(it.text, it.x.toDouble(), it.y.toDouble(), it.w.toDouble(), it.h.toDouble(), it.line)) }).toString()) } }
-        set(doc, id, false) { it.copy(text = words.groupBy { w -> w.line }.values.joinToString("\n") { l -> l.joinToString(" ") { w -> w.text } }) }
+        set(doc, id, false) { it.copy(unread = false, text = words.groupBy { w -> w.line }.values.joinToString("\n") { l -> l.joinToString(" ") { w -> w.text } }) }
         val d = doc(doc) ?: return
         if (nameFromHeading && d.autoTitle && d.pages.first().id == id) suggestTitle(words, p.w.toFloat() / p.h)?.let { put(d.copy(title = it, autoTitle = false)) }
     }
@@ -443,7 +534,8 @@ object Store {
     }
 
     // Bitmaps
-    fun img(b: Bitmap): Img { val i = Img(b.width, b.height); b.getPixels(i.px, 0, b.width, 0, 0, b.width, b.height); return i }
+    /** The pixels of a picture. `last` gives the picture's own memory back, when it is not needed again. */
+    fun img(b: Bitmap, last: Boolean = false): Img { val i = Img(b.width, b.height); b.getPixels(i.px, 0, b.width, 0, 0, b.width, b.height); if (last) b.recycle(); return i }
     fun bitmap(i: Img): Bitmap = Bitmap.createBitmap(i.w, i.h, Bitmap.Config.ARGB_8888).also { it.setPixels(i.px, 0, i.w, 0, 0, i.w, i.h) }
     private fun save(b: Bitmap, f: File, q: Int) { f.outputStream().use { check(b.compress(Bitmap.CompressFormat.JPEG, q, it)) { "cannot write picture" } } }
 
@@ -476,11 +568,20 @@ object Store {
     }
 }
 
+private val MULTIPLY = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.MULTIPLY)
+
 fun Canvas.ink(l: List<Stroke>, w: Int, h: Int) {
     if (w <= 0 || h <= 0) return
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     for (s in l) if (s.pts.isNotEmpty()) {
-        paint.color = s.color; paint.strokeWidth = s.width * min(w, h)
+        paint.color = s.color or (255 shl 24)
+        paint.xfermode = if (s.color ushr 24 < 255) MULTIPLY else null
+        if (s.box) {
+            // Out to whole pixels, so that no edge of what lies under a box shines through.
+            val a = s.pts.first(); val b = s.pts.last(); paint.style = Paint.Style.FILL
+            drawRect(kotlin.math.floor(min(a.x, b.x) * w), kotlin.math.floor(min(a.y, b.y) * h), kotlin.math.ceil(max(a.x, b.x) * w), kotlin.math.ceil(max(a.y, b.y) * h), paint); continue
+        }
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = s.width * min(w, h)
         val p = android.graphics.Path()
         s.pts.forEachIndexed { i, a ->
             if (i == 0) p.moveTo(a.x * w, a.y * h)

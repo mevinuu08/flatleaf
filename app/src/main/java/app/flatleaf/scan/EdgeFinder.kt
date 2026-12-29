@@ -47,16 +47,18 @@ object EdgeFinder {
     fun find(w: Int, h: Int, planes: List<FloatArray>): Quad? {
         if (w < 40 || h < 40) return null
         val gx = FloatArray(w * h); val gy = FloatArray(w * h); val mag = FloatArray(w * h)
-        for (plane in planes) {
-            val p = blur(w, h, plane)
-            for (y in 1 until h - 1) for (x in 1 until w - 1) {
+        val soft = arrayOfNulls<FloatArray>(planes.size)
+        rows(planes.size) { soft[it] = blur(w, h, planes[it]) }
+        rows(h) { y -> if (y in 1 until h - 1) for (p in soft) {
+            p!!
+            for (x in 1 until w - 1) {
                 val i = y * w + x
                 val dx = (p[i - w + 1] + 2 * p[i + 1] + p[i + w + 1] - p[i - w - 1] - 2 * p[i - 1] - p[i + w - 1]) / 8
                 val dy = (p[i + w - 1] + 2 * p[i + w] + p[i + w + 1] - p[i - w - 1] - 2 * p[i - w] - p[i - w + 1]) / 8
                 val m = hypot(dx, dy)
                 if (m > mag[i]) { mag[i] = m; gx[i] = dx; gy[i] = dy }
             }
-        }
+        } }
         // Keep only ridge pixels, above a floor that adapts to how busy the picture is.
         val floor = max(1.6f, percentile(mag, 0.80f) * 0.9f)
         val edge = BooleanArray(w * h)
@@ -74,13 +76,19 @@ object EdgeFinder {
         val across = lines.filter { abs(it.sin) >= 0.64 }.take(11) + listOf(Line(0.0, 1.0, 0.0, true), Line(0.0, 1.0, h - 1.0, true))
         val down = lines.filter { abs(it.cos) >= 0.64 }.take(11) + listOf(Line(1.0, 0.0, 0.0, true), Line(1.0, 0.0, w - 1.0, true))
 
-        var best: List<Line>? = null
-        var bestScore = 0f
-        val sup = FloatArray(4)
-        for (a in across.indices) for (b in a + 1 until across.size) for (c in down.indices) for (d in c + 1 until down.size) {
-            val frames = listOf(across[a], across[b], down[c], down[d]).count { it.frame }
+        // Every pair of lines across the picture is tried by itself, then the best of the best is taken, first come first.
+        val pairs = across.indices.flatMap { a -> (a + 1 until across.size).map { b -> across[a] to across[b] } }
+        val found = arrayOfNulls<List<Line>>(pairs.size); val scores = FloatArray(pairs.size)
+        rows(pairs.size) { n ->
+            val (top, foot) = pairs[n]
+            var best: List<Line>? = null
+            var bestScore = 0f
+            val sup = FloatArray(4)
+            for (c in down.indices) for (d in c + 1 until down.size) {
+            var frames = 0
+            if (top.frame) frames++; if (foot.frame) frames++; if (down[c].frame) frames++; if (down[d].frame) frames++
             if (frames > 1) continue
-            val o = order(w, h, across[a], across[b], down[c], down[d]) ?: continue
+            val o = order(w, h, top, foot, down[c], down[d]) ?: continue
             val q = corners(o) ?: continue
             if (!sane(q, w, h)) continue
             val area = q.area() / (w * h)
@@ -101,8 +109,12 @@ object EdgeFinder {
                 if (runsOn(w, h, edge, gx, gy, mag, e, s)) score *= 0.85f
             }
             if (score > bestScore) { bestScore = score; best = o }
+            }
+            found[n] = best; scores[n] = bestScore
         }
-        val o = best ?: return null
+        var top = -1
+        for (n in pairs.indices) if (found[n] != null && (top < 0 || scores[n] > scores[top])) top = n
+        val o = found.getOrNull(top) ?: return null
         val first = corners(o)!!.list
         val fine = o.mapIndexed { i, l -> if (l.frame) l else refine(w, h, gx, gy, mag, first[i], first[(i + 1) % 4]) ?: l }
         val q = corners(fine)?.takeIf { sane(it, w, h) } ?: corners(o)!!

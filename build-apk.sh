@@ -5,5 +5,5 @@ cd "$(dirname "$0")"
 set -- :app:assembleRelease "$@"
 [ -x "$HOME/android-toolchain/aapt2" ] && [ "$(uname -m)" = aarch64 ] && set -- "-Pandroid.aapt2FromMavenOverride=$HOME/android-toolchain/aapt2" "$@"
 ./gradlew "$@"
-cp app/build/outputs/apk/release/app-release.apk Flatleaf-1.3.apk
-ls -la Flatleaf-1.3.apk
+cp app/build/outputs/apk/release/app-release.apk Flatleaf-1.4.apk
+ls -la Flatleaf-1.4.apk

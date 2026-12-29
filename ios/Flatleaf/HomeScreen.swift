@@ -190,6 +190,7 @@ private struct Empty: View {
 
 struct SettingsScreen: View {
     @State private var store = Store.shared
+    @State private var opening = false
     var body: some View {
         let secure = Guard.possible
         VStack(spacing: 0) {
@@ -202,13 +203,19 @@ struct SettingsScreen: View {
                     Tick(label: "Lock Flatleaf", note: secure ? "Asks for your face, fingerprint or passcode, and hides your pages when you switch apps." : "Set up a passcode on this device first.", on: Binding(get: { store.lock && secure }, set: { Guard.shared.trust(); store.lock = $0 })).disabled(!secure)
                     if !store.signatures.isEmpty { Button("Forget \(count(store.signatures.count, "saved signature"))") { store.signatures = [] }.font(.strong).frame(minHeight: 44) }
                     head("Where your scans are")
-                    Text("On this device, and in its backups if you make them. Flatleaf itself never goes online, so it can't upload anything. Save a copy of what you can't lose: removing the app removes its scans.").foregroundStyle(C.soft)
+                    Text("On this device, and in its backups if you make them. Flatleaf itself never goes online, so it can't upload anything. Removing the app removes its scans, so keep a copy of what you can't lose.").foregroundStyle(C.soft)
+                    Flow {
+                        Small("Back up all scans") { Task { if let u = await store.backUp() { let n = store.docs.filter { !$0.pages.isEmpty }.count; Export.saveAs([u]) { ok in Files.remove(u.deletingLastPathComponent()); if ok { store.message = "Backed up \(count(n, "scan"))." } } } } }.disabled(store.copying != nil || store.docs.allSatisfy(\.pages.isEmpty))
+                        Small("Bring back a backup") { opening = true }.disabled(store.copying != nil)
+                    }.padding(.top, 14)
+                    Text(store.copying ?? "One file with every scan, for this app on any phone, iPhone or Android. It isn't locked: anyone who has the file can see your pages.").font(.note).foregroundStyle(C.soft).padding(.top, 10)
                     head("What it can read")
                     Text("Print in the languages iOS can read, such as English, French, Turkish, Russian, Arabic, Chinese and Japanese. The list grows with newer versions of iOS.").foregroundStyle(C.soft)
                 }
                 .padding(.horizontal, 22).padding(.bottom, 48).frame(maxWidth: 680, alignment: .leading).frame(maxWidth: .infinity)
             }
         }
+        .fileImporter(isPresented: $opening, allowedContentTypes: [.zip]) { if case .success(let u) = $0 { Task { await store.bringBack(u) } } }
     }
     private func head(_ t: String) -> some View { Text(t).font(.strong).padding(.top, 24).padding(.bottom, 6).accessibilityAddTraits(.isHeader) }
 }

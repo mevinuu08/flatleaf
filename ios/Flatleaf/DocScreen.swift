@@ -50,8 +50,9 @@ struct DocScreen: View {
     @ViewBuilder private var dock: some View {
         if !picks.ids.isEmpty {
             Dock {
-                Tool(.send, "Send or save") { sharing = true }
-                if picks.ids.count == 2 { Tool(.sheet, "On one sheet") { store.sheet(d.id, picks.ids); picks.ids = [] } }
+                Tool(.send, "Send") { sharing = true }
+                if picks.ids.count == 2 { Tool(.sheet, "One sheet") { store.sheet(d.id, picks.ids); picks.ids = [] } }
+                if picks.ids.count < d.pages.count { Tool(.split, "New scan") { store.copyOut(d.id, picks.ids); picks.ids = [] } }
                 Tool(.trash, "Delete") { let l = picks.ids; picks.ids = []; if l.count == d.pages.count { nav.back() }; store.deletePages(d.id, l) }
             }
         } else if adding { BringIn(camera: { nav.camera = .init(into: d.id) }, photos: { photos = true }, files: { files = true }) { adding = false } }
@@ -207,6 +208,9 @@ struct ShareSheet: View {
     @State private var store = Store.shared
     @State private var paper = Paper.auto
     @State private var small = false
+    @State private var locked = false
+    // Never written down anywhere, so it is gone when this window closes.
+    @State private var password = ""
     @State private var busy = false
     @State private var tall: CGFloat = 420
     @Environment(\.dismiss) private var dismiss
@@ -216,7 +220,7 @@ struct ShareSheet: View {
         let pages = pages.compactMap { store.page(d.id, $0.id) }
         let f = store.format == .long && pages.count < 2 ? .images : store.format
         let usable = pages.filter(\.ready), waiting = pages.contains { !$0.ready && !$0.failed }
-        let can = !busy && !usable.isEmpty && !waiting
+        let whole = !busy && !usable.isEmpty && !waiting, key = f == .pdf && locked ? password : nil, can = whole && key != ""
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
@@ -230,13 +234,24 @@ struct ShareSheet: View {
                     Text("Page size").font(.strong).padding(.bottom, 8)
                     Flow { ForEach(Paper.allCases, id: \.self) { p in Choice(p.label, paper == p) { paper = p } } }.padding(.bottom, 6)
                 }
+                if f == .pdf {
+                    Tick(label: "Lock it with a password", note: "Nobody can open the file without it, so keep it somewhere safe.", on: $locked)
+                    if locked {
+                        TextField("", text: $password, prompt: Text("Password").foregroundStyle(C.soft)).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).accessibilityLabel("Password")
+                            .padding(.horizontal, 16).frame(minHeight: 50).overlay { Pebble().strokeBorder(C.line, lineWidth: 1.5) }.padding(.bottom, 6)
+                    }
+                }
                 if f != .text { Tick(label: "Make it smaller", note: "Easier to email, with a little less detail.", on: $small) }
                 if waiting { Text("Some pages are still being cleaned up…").foregroundStyle(C.soft).padding(.vertical, 8) }
                 else if !f.isPicture && pages.contains(where: { $0.ready && $0.text == nil && !$0.unread }) { Text("Still reading the words…").foregroundStyle(C.soft).padding(.vertical, 8) }
                 HStack(spacing: 10) {
-                    Press("Save", .save, quiet: true) { run(usable, f) { save($0, f) } }.disabled(!can)
-                    Press("Send", .send, busy: busy) { run(usable, f) { files in Export.share(files) { sent in busy = false; if sent { dismiss() } } } }.disabled(!can)
+                    Press("Save", .save, quiet: true) { run(usable, f, key) { save($0, f) } }.disabled(!can)
+                    Press("Send", .send, busy: busy) { run(usable, f, key) { files in Export.share(files) { sent in busy = false; if sent { dismiss() } } } }.disabled(!can)
                 }.padding(.top, 12)
+                if f != .text {
+                    Button { run(usable, .pdf, nil) { files in Export.print(files[0], d.title) { busy = false } } } label: { HStack(spacing: 8) { Icon(.print, size: 22); Text("Print").font(.strong) }.foregroundStyle(C.primary).frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle()) }
+                        .buttonStyle(Soft()).disabled(!whole).opacity(whole ? 1 : 0.45).padding(.top, 4)
+                }
             }
             .padding(EdgeInsets(top: 28, leading: 22, bottom: 12, trailing: 22)).frame(maxWidth: 620).frame(maxWidth: .infinity)
             .background { GeometryReader { g in Color.clear.onChange(of: g.size.height, initial: true) { tall = g.size.height } } }
@@ -247,10 +262,10 @@ struct ShareSheet: View {
         .interactiveDismissDisabled(busy)
     }
 
-    private func run(_ usable: [Page], _ f: Format, _ then: @escaping ([URL]) -> Void) {
+    private func run(_ usable: [Page], _ f: Format, _ key: String?, _ then: @escaping ([URL]) -> Void) {
         busy = true
         Task {
-            do { then(try await Export.make(d, usable, f, paper, small: small)) }
+            do { then(try await Export.make(d, usable, f, paper, small: small, password: key)) }
             catch { log.error("export: \(error)"); busy = false; store.message = "The file could not be made. The device may be short of space."; dismiss() }
         }
     }

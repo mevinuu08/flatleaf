@@ -10,18 +10,32 @@ enum Look: String, CaseIterable, Codable, Sendable {
     }
 }
 
-/// A drawn line. Points are fractions of the page; width is a fraction of the page's shorter side.
+/// A drawn line. Points are fractions of the page; width is a fraction of the page's shorter side. A see-through colour is a
+/// highlighter, which leaves print dark. Without a width it is a filled box between its first and last point. Lines made
+/// together share a `group`: above zero for signatures and erasing, below zero for marks.
 struct Stroke: Hashable, Codable, Sendable {
     var pts: [Pt]
     var width: Float
     var color: UInt32 = 0
     var group: Int = 0
+    var box: Bool { width == 0 }
+    /// A highlighter stroke that hardly rises or falls is laid straight along the line of print. `tall` is the page's height in units of its shorter side.
+    func level(_ tall: Float) -> Stroke {
+        let xs = pts.map(\.x), ys = pts.map(\.y)
+        guard pts.count > 1, let y0 = ys.min(), let y1 = ys.max(), (y1 - y0) * tall <= width * 1.2 else { return self }
+        var s = self; s.pts = [Pt(xs.min()!, (y0 + y1) / 2), Pt(xs.max()!, (y0 + y1) / 2)]; return s
+    }
     var turned: Stroke { var s = self; s.pts = pts.map { Pt(1 - $0.y, $0.x) }; return s }
 }
 
 enum Filters {
     static func apply(_ src: Img, _ f: Look, _ bright: Float = 0, _ contrast: Float = 0) -> Img {
-        let base = f == .original ? src : paper(src, f)
+        adjust(look(src, f), bright, contrast)
+    }
+
+    static func look(_ src: Img, _ f: Look) -> Img { f == .original ? src : paper(src, f) }
+
+    static func adjust(_ base: Img, _ bright: Float, _ contrast: Float) -> Img {
         if bright == 0 && contrast == 0 { return base }
         let k = contrast >= 0 ? 1 + contrast * 1.2 : 1 + contrast * 0.6
         let shift: Float = 128 + bright * 80
@@ -153,13 +167,14 @@ enum Filters {
         let gw = l.gw, gh = l.gh, size = gw * gh
         let flat = l.ch[0] + l.ch[1] + l.ch[2]
         let table = f == .bw ? bw : f == .gray ? gray : clean
-        flat.withUnsafeBufferPointer { g in table.withUnsafeBufferPointer { tone in
+        // Where each column falls on the light map is the same in every row.
+        let col: [(at: Int, part: Float)] = (0..<s.w).map { x in let fx = ((Float(x) + 0.5) / Float(s.w) * Float(gw) - 0.5).clamped(0, Float(gw - 1)), i = min(Int(fx), gw - 2); return (i, fx - Float(i)) }
+        flat.withUnsafeBufferPointer { g in table.withUnsafeBufferPointer { tone in col.withUnsafeBufferPointer { col in
             rows(s.h) { y in
                 let fy = ((Float(y) + 0.5) / Float(s.h) * Float(gh) - 0.5).clamped(0, Float(gh - 1))
                 let y0 = min(Int(fy), gh - 2); let ty = fy - Float(y0)
                 for x in 0..<s.w {
-                    let fx = ((Float(x) + 0.5) / Float(s.w) * Float(gw) - 0.5).clamped(0, Float(gw - 1))
-                    let x0 = min(Int(fx), gw - 2); let tx = fx - Float(x0)
+                    let (x0, tx) = col[x]
                     @inline(__always) func bg(_ c: Int) -> Float {
                         let i = c * size + y0 * gw + x0
                         return (g[i] * (1 - tx) + g[i + 1] * tx) * (1 - ty) + (g[i + gw] * (1 - tx) + g[i + gw + 1] * tx) * ty
@@ -183,7 +198,7 @@ enum Filters {
                     out.px[y * s.w + x] = rgb(c8(or), c8(og), c8(ob))
                 }
             }
-        } }
+        } } }
         return out
     }
 
@@ -211,28 +226,32 @@ enum Filters {
             }
         }
         final class Level {
-            let w: Int, h: Int; var v: [Float]
-            init(_ w: Int, _ h: Int) { self.w = w; self.h = h; v = [Float](repeating: 0, count: w * h * 4) }
+            let w: Int, h: Int, v: UnsafeMutablePointer<Float>
+            init(_ w: Int, _ h: Int) { self.w = w; self.h = h; v = .allocate(capacity: w * h * 4); v.initialize(repeating: 0, count: w * h * 4) }
+            deinit { v.deallocate() }
         }
         // First level is already half size, which keeps memory use low.
         var cur = Level((s.w + 1) / 2, (s.h + 1) / 2)
-        for y in 0..<s.h { for x in 0..<s.w {
-            let i = y * s.w + x
-            if hole[i] { continue }
+        // Each row written to is fed by two rows only, so rows can be filled side by side.
+        let first = cur, gone = hole
+        rows(first.h) { half in for y in (half * 2)..<min(s.h, half * 2 + 2) { for x in 0..<s.w {
+            let cur = first, i = y * s.w + x
+            if gone[i] { continue }
             let p = s.px[i]
             let r = Float(p.r), g = Float(p.g), b = Float(p.b)
             let lum = (r + g + b) / 765, l2 = lum * lum
             let k = 0.002 + l2 * l2 * l2
             let o = (y / 2 * cur.w + x / 2) * 4
             cur.v[o] += r * k; cur.v[o + 1] += g * k; cur.v[o + 2] += b * k; cur.v[o + 3] += k
-        } }
+        } } }
         var levels = [cur]
         while cur.w > 1 || cur.h > 1 {
             let n = Level((cur.w + 1) / 2, (cur.h + 1) / 2)
-            for y in 0..<cur.h { for x in 0..<cur.w {
-                let a = (y * cur.w + x) * 4, o = (y / 2 * n.w + x / 2) * 4
-                for c in 0..<4 { n.v[o + c] += cur.v[a + c] }
-            } }
+            let from = cur
+            rows(n.h) { half in for y in (half * 2)..<min(from.h, half * 2 + 2) { for x in 0..<from.w {
+                let a = (y * from.w + x) * 4, o = (y / 2 * n.w + x / 2) * 4
+                for c in 0..<4 { n.v[o + c] += from.v[a + c] }
+            } } }
             levels.append(n); cur = n
         }
         func colour(_ l: Level, _ fx: Float, _ fy: Float) -> (Float, Float, Float) {
@@ -246,12 +265,12 @@ enum Filters {
             return (at(0), at(1), at(2))
         }
         for k in levels.indices.reversed() {
-            let l = levels[k]
-            for y in 0..<l.h { for x in 0..<l.w {
+            let l = levels[k], last = k == levels.count - 1, next = levels[last ? k : k + 1]
+            rows(l.h) { y in for x in 0..<l.w {
                 let o = (y * l.w + x) * 4
                 let wgt = l.v[o + 3]
-                if k == levels.count - 1 { for c in 0..<3 { l.v[o + c] = wgt > 0 ? l.v[o + c] / wgt : 255 }; continue }
-                let t = colour(levels[k + 1], (Float(x) + 0.5) / 2 - 0.5, (Float(y) + 0.5) / 2 - 0.5)
+                if last { for c in 0..<3 { l.v[o + c] = wgt > 0 ? l.v[o + c] / wgt : 255 }; continue }
+                let t = colour(next, (Float(x) + 0.5) / 2 - 0.5, (Float(y) + 0.5) / 2 - 0.5)
                 // The more trusted bright pixels here, the less is taken from the coarser level.
                 let trust = min(1, wgt / 1.2)
                 l.v[o] = wgt > 0 ? l.v[o] / wgt * trust + t.0 * (1 - trust) : t.0
@@ -260,8 +279,8 @@ enum Filters {
             } }
         }
         let out = s.copy()
-        for y in 0..<s.h { for x in 0..<s.w where hole[y * s.w + x] {
-            let t = colour(levels[0], (Float(x) + 0.5) / 2 - 0.5, (Float(y) + 0.5) / 2 - 0.5)
+        rows(s.h) { y in for x in 0..<s.w where gone[y * s.w + x] {
+            let t = colour(first, (Float(x) + 0.5) / 2 - 0.5, (Float(y) + 0.5) / 2 - 0.5)
             out.px[y * s.w + x] = rgb(c8(t.0), c8(t.1), c8(t.2))
         } }
         return out

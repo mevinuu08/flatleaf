@@ -42,9 +42,18 @@ enum Pictures {
         ctx.setLineCap(.round); ctx.setLineJoin(.round)
         for s in l where !s.pts.isEmpty {
             ctx.setStrokeColor(CGColor(srgbRed: CGFloat(s.color.r) / 255, green: CGFloat(s.color.g) / 255, blue: CGFloat(s.color.b) / 255, alpha: 1))
+            // Highlighter: print stays dark under it.
+            ctx.setBlendMode(s.color >> 24 < 255 ? .multiply : .normal)
+            if s.box, let a = s.pts.first, let b = s.pts.last {
+                // Out to whole pixels, so that no edge of what lies under a box shines through.
+                ctx.setFillColor(CGColor(srgbRed: CGFloat(s.color.r) / 255, green: CGFloat(s.color.g) / 255, blue: CGFloat(s.color.b) / 255, alpha: 1))
+                let x = CGFloat(min(a.x, b.x)) * size.width, y = CGFloat(min(a.y, b.y)) * size.height
+                ctx.fill(CGRect(x: x, y: y, width: CGFloat(abs(a.x - b.x)) * size.width, height: CGFloat(abs(a.y - b.y)) * size.height).integral); continue
+            }
             ctx.setLineWidth(CGFloat(s.width) * min(size.width, size.height))
             ctx.addPath(line(s.pts, size)); ctx.strokePath()
         }
+        ctx.setBlendMode(.normal)
     }
 
     static func line(_ pts: [Pt], _ size: CGSize) -> CGPath {

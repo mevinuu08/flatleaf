@@ -138,6 +138,86 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(Double(all.pages[2].h) / Double(all.pages[2].w), 297.0 / 210, accuracy: 0.01)
     }
 
+    func testBlackedOutWordsAreGoneFromEverythingSent() async throws {
+        var d = try await finished(store.bring([.file(photo("wood"))]), 1); let p = d.pages[0], old = Files.words(d.id, p)
+        // Cover one line of print, a little wider than its words.
+        let line = try XCTUnwrap(Dictionary(grouping: old, by: \.line).values.filter { $0.count >= 4 }.min { $0[0].y < $1[0].y }), top = line.map(\.y).min()!, foot = line.map { $0.y + $0.h }.max()!
+        store.edit(d.id, p.id, reread: true) { $0.ink = [Stroke(pts: [Pt(0.02, top - 0.004), Pt(0.98, foot + 0.004)], width: 0, color: 0xFF14171A, group: -1)] }
+        XCTAssert(Files.words(d.id, store.doc(d.id)!.pages[0]).isEmpty, "old words must not be used while the page is read again")
+        d = try await finished(d.id, 1); let q = d.pages[0], new = Files.words(d.id, q)
+        XCTAssert(new.count > old.count / 2 && new.count < old.count, "\(old.count) words, now \(new.count)")
+        XCTAssertFalse(new.contains { $0.text.count > 2 && $0.y + $0.h / 2 > top && $0.y + $0.h / 2 < foot }, "\(new)")
+        let i = Pictures.img(try Pictures.decode(Files.out(d.id, q), 1000)), at = i.px[Int((top + foot) / 2 * Float(i.h)) * i.w + i.w / 2]; XCTAssert(at.r < 60 && at.g < 60, String(at, radix: 16))
+        let phrase = line.sorted { $0.x < $1.x }.map(\.text).joined(separator: " "), pdf = try XCTUnwrap(PDFDocument(url: try await Export.make(d, d.pages, .pdf, .auto, small: false)[0]))
+        XCTAssertFalse((pdf.string ?? "").contains(phrase)); XCTAssertFalse(Export.text(d.pages).contains(phrase))
+    }
+
+    func testHighlighterLeavesPrintDark() {
+        let half = Img(100, 100) { $0 % 100 < 50 ? 0xFF000000 : 0xFFFFFFFF }, i = Pictures.img(Pictures.cg(half, ink: [Stroke(pts: [Pt(0.1, 0.5), Pt(0.9, 0.5)], width: 0.2, color: 0x80FFE14D, group: -1)]))
+        let dark = i.px[50 * 100 + 25], light = i.px[50 * 100 + 75]; XCTAssert(dark.r < 20 && dark.g < 20 && light.r > 240 && light.b < 120, "\(String(dark, radix: 16)) \(String(light, radix: 16))")
+        XCTAssertGreaterThan(i.px[80 * 100 + 75].b, 240)
+    }
+
+    func testLockedPdfOpensOnlyWithItsPassword() async throws {
+        let d = try await finished(store.bring([.file(photo("wood"))]), 1), word: String = try XCTUnwrap((d.pages[0].text ?? "").components(separatedBy: .whitespacesAndNewlines).first { $0.count > 5 })
+        for pw in ["a", "pässwörd ✓", String(repeating: "x", count: 100)] {
+            let u = try await Export.make(d, d.pages, .pdf, .a4, small: true, password: pw)[0], pdf = try XCTUnwrap(PDFDocument(url: u))
+            XCTAssert(pdf.isEncrypted && pdf.isLocked); XCTAssertFalse(pdf.unlock(withPassword: "wrong")); XCTAssertFalse(pdf.unlock(withPassword: ""))
+            XCTAssert(pdf.unlock(withPassword: pw), "not opened by “\(pw)”"); XCTAssertEqual(pdf.pageCount, 1); XCTAssert(pdf.string?.contains(word) == true)
+            XCTAssertEqual(pdf.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String, d.title)
+            // The picture is there too, not just the words.
+            let t = Pictures.img(try XCTUnwrap(try XCTUnwrap(pdf.page(at: 0)).thumbnail(of: CGSize(width: 300, height: 424), for: .mediaBox).cgImage)); XCTAssertGreaterThan((0..<t.count).filter { t.px[$0].g < 140 }.count, 200)
+        }
+    }
+
+    func testCopiedPagesLiveOnTheirOwn() async throws {
+        let d = try await finished(store.bring(["wood", "pale", "dark"].map { .file(photo($0)) }), 3), ids = d.pages.map(\.id), before = Set(store.docs.map(\.id))
+        store.copyOut(d.id, [ids[0], ids[2]]); try await wait("copied") { self.store.docs.count == before.count + 1 }
+        let id = store.docs.first { !before.contains($0.id) }!.id, c = try await finished(id, 2)
+        XCTAssertEqual(c.pages.map(\.id), [ids[0], ids[2]]); XCTAssert(c.title.hasSuffix(", part")); XCTAssertEqual(store.doc(d.id)?.pages.count, 3)
+        store.delete([d.id]); store.settle(); try await wait("original removed", 5) { !FileManager.default.fileExists(atPath: Files.dir(d.id).path) }
+        XCTAssert(c.pages.allSatisfy { FileManager.default.fileExists(atPath: Files.out(id, $0).path) && !Files.words(id, $0).isEmpty })
+        store.turn(id, ids[0]); let t = try await finished(id, 2); XCTAssertEqual(t.pages[0].turn, 1)
+    }
+
+    func testBackupBringsEverythingBack() async throws {
+        var a = try await finished(store.bring([.file(photo("wood")), .file(photo("pale"))]), 2); let b = try await finished(store.bring([.file(photo("dark"))]), 1)
+        store.edit(a.id, a.pages[1].id, reread: false) { $0.look = .gray; $0.bright = 0.2; $0.ink = [Stroke(pts: [Pt(0.1, 0.2), Pt(0.5, 0.2)], width: 0.03, color: 0x80FFE14D, group: -1)] }; a = try await finished(a.id, 2)
+        let made = await store.backUp(), zip = try XCTUnwrap(made); XCTAssertNil(store.copying)
+        await store.bringBack(zip); XCTAssertEqual(store.message, "Everything in that backup is already here."); XCTAssertEqual(store.docs.count, 2)
+        store.delete([a.id, b.id]); store.settle(); await store.bringBack(zip); XCTAssertEqual(store.message, "Brought back 2 scans.")
+        for old in [a, b] {
+            let new = try await finished(old.id, old.pages.count)
+            XCTAssertEqual(new.title, old.title); XCTAssertEqual(new.created.timeIntervalSince1970, old.created.timeIntervalSince1970, accuracy: 0.002)
+            for (x, y) in zip2(new.pages, old.pages) { XCTAssert(x.sameEdits(y) && x.id == y.id && x.text == y.text && x.w == y.w && x.h == y.h, "\(x)\n\(y)"); XCTAssertEqual(Files.words(new.id, x), Files.words(old.id, y)); XCTAssert(FileManager.default.fileExists(atPath: Files.out(new.id, x).path)) }
+        }
+        // Closed and opened again, everything is still there.
+        try await Task.sleep(for: .milliseconds(300)); XCTAssertEqual(try JSONDecoder().decode(Doc.self, from: Data(contentsOf: Files.json(a.id))).pages.count, 2)
+    }
+    private func zip2(_ a: [Page], _ b: [Page]) -> [(Page, Page)] { Array(zip(a, b)) }
+
+    func testBackupsFromBothPhonesComeIn() async throws {
+        for from in ["android", "iphone"] {
+            await store.bringBack(CoreTests.res.appendingPathComponent("backup-\(from).zip")); XCTAssertEqual(store.message, "Brought back 1 scan.", from)
+            let d = try await finished(try XCTUnwrap(store.docs.first).id, 1), p = d.pages[0]
+            XCTAssertEqual(d.title, "Größe № 7 “Lease”"); XCTAssertEqual(p.look, .shadow); XCTAssertEqual(p.ink.count, 2); XCTAssertEqual(p.text, "Repair Invoice"); XCTAssertGreaterThan(Files.words(d.id, p).count, 20)
+            let i = Pictures.img(try Pictures.decode(Files.out(d.id, p), 1000)), c = i.px[Int(0.56 * Float(i.h)) * i.w + i.w / 2]; XCTAssert(c.r < 60 && c.b < 60, "\(from): no black box, \(String(c, radix: 16))")
+            store.delete([d.id]); store.settle()
+        }
+    }
+
+    func testOtherFilesAreNotTakenForBackups() async throws {
+        let bad = temp(".zip"); try Data("PK not a backup".utf8).write(to: bad)
+        for u in [bad, photo("wood"), temp("gone.zip")] { await store.bringBack(u); XCTAssert(store.message == "That file is not a Flatleaf backup." || store.message?.hasPrefix("The backup could not be read") == true, store.message ?? "nil") }
+        let all = try Data(contentsOf: CoreTests.res.appendingPathComponent("backup-android.zip")); try all.prefix(all.count / 2).write(to: bad)
+        await store.bringBack(bad); XCTAssertEqual(store.message, "The backup could not be read. It may be damaged, or the storage may be full."); XCTAssert(store.docs.isEmpty)
+    }
+
+    func testManyPagesInARow() async throws {
+        let n = 12, t = Date(), d = try await finished(store.bring((0..<n).map { .file(photo(["wood", "pale", "tiles", "dark"][$0 % 4])) }), n)
+        print("read: \(n) pages drawn and read in \(String(format: "%.1f", -t.timeIntervalSinceNow)) s"); XCTAssert(d.pages.allSatisfy { !$0.failed && !$0.unread })
+    }
+
     func testStrokesAreDrawnTheRightWayUp() {
         let i = Pictures.img(Pictures.cg(Img(100, 200) { _ in 0xFFFFFFFF }, ink: [Stroke(pts: [Pt(0.1, 0.1), Pt(0.9, 0.1)], width: 0.1, color: 0xFF0000FF)]))
         XCTAssert(i.px[20 * 100 + 50].r < 60 && i.px[20 * 100 + 50].b > 200 && i.px[180 * 100 + 50].g > 240)

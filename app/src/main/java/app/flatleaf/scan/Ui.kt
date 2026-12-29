@@ -164,6 +164,9 @@ object Icons {
     val Pen = of("M4.5,19.5 L5.6,15 L16,4.6 L19.6,8.2 L9.2,18.4 Z")
     val Lock = of("M6,11 H18 V20 H6 Z M8.5,11 V8 A3.5,3.5 0 0 1 15.5,8 V11")
     val Sheet = of("M5,3.8 H19 V20.2 H5 Z M8,7.2 H16 V10.6 H8 Z M8,13.4 H16 V16.8 H8 Z")
+    val Mark = of("M8.5,14.5 L16.5,4 L20.5,7 L12.8,17.6 L8,18.8 Z M3.5,20.5 H20.5")
+    val Print = of("M7,9 V3.8 H17 V9 M7,17 H4 V9 H20 V17 H17 M7,14 H17 V20.2 H7 Z")
+    val Split = of("M4,4 H12 V14 H4 Z M15,12 H20 V20 H12 V17 M15,4.5 H19.5 V9 M19.3,4.7 L15.5,8.5")
     val Merge = of("M4,5 H11 V14 H4 Z M13,10 H20 V19 H13 Z M14,5.5 H17.5 V8 M10,18.5 H6.5 V16")
 }
 
@@ -176,7 +179,7 @@ fun IconBtn(icon: ImageVector, label: String, tint: Color = LocalContentColor.cu
 fun Press(label: String, modifier: Modifier = Modifier, icon: ImageVector? = null, quiet: Boolean = false, enabled: Boolean = true, busy: Boolean = false, color: Color = MaterialTheme.colorScheme.primary, on: Color = MaterialTheme.colorScheme.onPrimary, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val back = if (quiet) c.secondaryContainer else color; val fore = if (quiet) c.onSecondaryContainer else on
-    Row(modifier.alpha(if (enabled) 1f else .45f).clip(Pebble).background(back).clickable(enabled && !busy, role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 20.dp, vertical = 10.dp), Arrangement.Center, Alignment.CenterVertically) {
+    Row(modifier.alpha(if (enabled) 1f else .45f).clip(Pebble).background(back).clickable(enabled && !busy, role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp), Arrangement.Center, Alignment.CenterVertically) {
         if (busy) CircularProgressIndicator(Modifier.size(24.dp), fore, 2.5.dp)
         else { if (icon != null) { Icon(icon, null, tint = fore); Spacer(Modifier.width(9.dp)) }; Text(label, color = fore, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center) }
     }

@@ -2,6 +2,7 @@ import SwiftUI
 
 @main @MainActor
 struct FlatleafApp: App {
+    @UIApplicationDelegateAdaptor private var porter: Porter
     init() {
         #if DEBUG
         Rehearsal.prepare()
@@ -9,6 +10,17 @@ struct FlatleafApp: App {
         Store.shared.start(); Guard.shared.start()
     }
     var body: some Scene { WindowGroup { Root() } }
+}
+
+/// Answers the "Scan" shortcut, shown when the app's icon is held.
+final class Porter: NSObject, UIApplicationDelegate {
+    func application(_ a: UIApplication, configurationForConnecting s: UISceneSession, options o: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if o.shortcutItem != nil { Nav.shared.shoot() }
+        let c = UISceneConfiguration(name: nil, sessionRole: s.role); c.delegateClass = Door.self; return c
+    }
+    final class Door: NSObject, UIWindowSceneDelegate {
+        func windowScene(_ w: UIWindowScene, performActionFor i: UIApplicationShortcutItem, completionHandler done: @escaping (Bool) -> Void) { Nav.shared.shoot(); done(true) }
+    }
 }
 
 enum Place: Hashable { case doc(String), page(String, String), text(String, String?), settings }
@@ -21,6 +33,8 @@ final class Nav {
     var path: [Place] = []
     var camera: Shoot?
     func go(_ p: Place) { if path.last != p { path.append(p) } }
+    /// Opens the camera for a new scan, from wherever the app was left.
+    func shoot() { path = []; camera = .init(into: nil) }
     func back() { if !path.isEmpty { path.removeLast() } }
     /// Steps back out of a document or page that is no longer there.
     func tidy() {

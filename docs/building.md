@@ -4,8 +4,8 @@ The Android app is in `app/`, the iPhone and iPad app in `ios/`.
 
 ## Build for Android
 
-    ./build-apk.sh                      # signed release APK -> Flatleaf-1.3.apk
-    ./gradlew :app:testDebugUnitTest    # imaging tests; pictures land in app/build/imaging
+    ./build-apk.sh                      # signed release APK -> Flatleaf-1.4.apk
+    ./gradlew :app:testDebugUnitTest    # imaging, PDF and backup tests; pictures land in app/build/imaging
 
 Needs JDK 17+ and the Android SDK (platform 36), with its path in `local.properties`. On ARM Linux the script uses an emulated `aapt2` from `~/android-toolchain`; pass the same `-Pandroid.aapt2FromMavenOverride` to run `gradlew` directly.
 
@@ -22,7 +22,7 @@ To put it on your own device, open `ios/Flatleaf.xcodeproj` in Xcode. Under *Sig
 
 ## Where things are
 
-The two apps share the typeface and the test photos, and `ios/Flatleaf/Core` holds the same page finding, looks and PDF writer in Swift. The names below are the Android files; the Swift ones match.
+The two apps share the typeface and the test photos, and `ios/Flatleaf/Core` holds the same page finding, looks, PDF writer and backup format in Swift. `backup-android.zip` and `backup-iphone.zip` in `app/src/test/resources` were each written by one app; the tests of both apps read both. The names below are the Android files; the Swift ones match.
 
 | File | Holds |
 |---|---|
@@ -30,8 +30,10 @@ The two apps share the typeface and the test photos, and `ios/Flatleaf/Core` hol
 | `Geometry.kt` | Flattening, true page shape, rotating |
 | `Filters.kt` | Looks (clean, no shadows, gray, black & white, save ink) and erasing |
 | `Pdf.kt` | PDF writer with an invisible text layer; title suggestion |
+| `Locked.kt` | Locking a PDF with a password (AES-256, as in ISO 32000-2) |
+| `Backup.kt` | The backup file: an uncompressed ZIP that both apps read and write |
 | `Store.kt` | Documents on disk, undoing deletions, background processing, text recognition, import |
-| `Export.kt` | PDF, images, long image and text; sharing and saving |
+| `Export.kt` | PDF, images, long image and text; sharing, saving and printing |
 | `*Screen.kt`, `Ui.kt` | Screens, theme, icons |
 
 A page is stored as its original photo plus a list of edits, so every edit can be changed later.

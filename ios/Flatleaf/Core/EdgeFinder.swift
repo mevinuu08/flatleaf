@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 
 /// Finds the page in a photo without a trained model:
 /// edges -> straight lines (Hough vote) -> every sensible four-line frame -> the frame best backed by real edges.
@@ -21,7 +22,7 @@ enum EdgeFinder {
     static func find(_ w: Int, _ h: Int, _ planes: [[Float]]) -> Quad? {
         if w < 40 || h < 40 { return nil }
         let zero = [Float](repeating: 0, count: w * h)
-        var e = Edges(w: w, h: h, gx: zero, gy: zero, mag: zero, edge: [Bool](repeating: false, count: w * h))
+        var grown = Edges(w: w, h: h, gx: zero, gy: zero, mag: zero, edge: [Bool](repeating: false, count: w * h))
         for plane in planes {
             let p = blur(w, h, plane)
             for y in 1..<(h - 1) { for x in 1..<(w - 1) {
@@ -30,47 +31,58 @@ enum EdgeFinder {
                 let below = p[i + w - 1] + 2 * p[i + w] + p[i + w + 1], above = p[i - w - 1] + 2 * p[i - w] + p[i - w + 1]
                 let dx = (right - left) / 8, dy = (below - above) / 8
                 let m = (dx * dx + dy * dy).squareRoot()
-                if m > e.mag[i] { e.mag[i] = m; e.gx[i] = dx; e.gy[i] = dy }
+                if m > grown.mag[i] { grown.mag[i] = m; grown.gx[i] = dx; grown.gy[i] = dy }
             } }
         }
         // Keep only ridge pixels, above a floor that adapts to how busy the picture is.
-        let floor = max(1.6, percentile(e.mag, 0.80) * 0.9)
+        let floor = max(1.6, percentile(grown.mag, 0.80) * 0.9)
         for y in 2..<(h - 2) { for x in 2..<(w - 2) {
-            let i = y * w + x, m = e.mag[i]
+            let i = y * w + x, m = grown.mag[i]
             if m < floor { continue }
-            let o = Int((e.gy[i] / m).rounded()) * w + Int((e.gx[i] / m).rounded())
-            e.edge[i] = m >= e.mag[i + o] && m > e.mag[i - o]
+            let o = Int((grown.gy[i] / m).rounded()) * w + Int((grown.gx[i] / m).rounded())
+            grown.edge[i] = m >= grown.mag[i + o] && m > grown.mag[i - o]
         } }
 
-        let lines = hough(e)
+        let lines = hough(grown)
         // sin large: the line's normal points up/down, so the line runs across the picture.
         let across = lines.filter { abs($0.sin) >= 0.64 }.prefix(11) + [Line(cos: 0, sin: 1, rho: 0, frame: true), Line(cos: 0, sin: 1, rho: Double(h - 1), frame: true)]
         let down = lines.filter { abs($0.cos) >= 0.64 }.prefix(11) + [Line(cos: 1, sin: 0, rho: 0, frame: true), Line(cos: 1, sin: 0, rho: Double(w - 1), frame: true)]
 
-        var best: [Line]?
-        var bestScore: Float = 0
-        var sup = [Float](repeating: 0, count: 4)
-        for a in across.indices { for b in (a + 1)..<max(a + 1, across.count) { for c in down.indices { for d in (c + 1)..<max(c + 1, down.count) {
-            if [across[a], across[b], down[c], down[d]].lazy.filter(\.frame).count > 1 { continue }
-            guard let o = order(w, h, across[a], across[b], down[c], down[d]), let q = corners(o), sane(q, w, h) else { continue }
-            let area = q.area / Float(w * h)
-            if area < 0.10 { continue }
-            var total: Float = 0, low: Float = 1
-            for i in 0..<4 {
-                sup[i] = o[i].frame ? 0.35 : support(e, q.list[i], q.list[(i + 1) % 4])
-                total += sup[i]; if !o[i].frame { low = min(low, sup[i]) }
+        // Every pair of lines across the picture is tried by itself, then the best of the best is taken, first come first.
+        let e = grown, A = Array(across), D = Array(down)
+        let pairs = A.indices.flatMap { a in (a + 1..<max(a + 1, A.count)).map { (A[a], A[$0]) } }
+        var tries = [(score: Float, frame: [Line]?)](repeating: (0, nil), count: pairs.count)
+        tries.withUnsafeMutableBufferPointer { buf in
+            nonisolated(unsafe) let to = buf
+            DispatchQueue.concurrentPerform(iterations: pairs.count) { n in
+                let (top, foot) = pairs[n]
+                var best: [Line]?, bestScore: Float = 0
+                for c in D.indices { for d in (c + 1)..<max(c + 1, D.count) {
+                    if (top.frame ? 1 : 0) + (foot.frame ? 1 : 0) + (D[c].frame ? 1 : 0) + (D[d].frame ? 1 : 0) > 1 { continue }
+                    guard let o = order(w, h, top, foot, D[c], D[d]), let q = corners(o), sane(q, w, h) else { continue }
+                    let area = q.area / Float(w * h)
+                    if area < 0.10 { continue }
+                    var total: Float = 0, low: Float = 1
+                    for i in 0..<4 {
+                        let s: Float = o[i].frame ? 0.35 : support(e, q.list[i], q.list[(i + 1) % 4])
+                        total += s; if !o[i].frame { low = min(low, s) }
+                    }
+                    if low < 0.30 || total / 4 < 0.52 { continue }
+                    var score = (total / 4 * 0.7 + low * 0.3) * (0.45 + 0.55 * area.squareRoot())
+                    if score <= bestScore { continue }
+                    // At a true corner both sides stop. If a side carries on, this is a line printed inside the page.
+                    for i in 0..<4 where !o[i].frame {
+                        let s = q.list[i], t = q.list[(i + 1) % 4]
+                        if runsOn(e, s, t) { score *= 0.85 }
+                        if runsOn(e, t, s) { score *= 0.85 }
+                    }
+                    if score > bestScore { bestScore = score; best = o }
+                } }
+                to[n] = (bestScore, best)
             }
-            if low < 0.30 || total / 4 < 0.52 { continue }
-            var score = (total / 4 * 0.7 + low * 0.3) * (0.45 + 0.55 * area.squareRoot())
-            if score <= bestScore { continue }
-            // At a true corner both sides stop. If a side carries on, this is a line printed inside the page.
-            for i in 0..<4 where !o[i].frame {
-                let s = q.list[i], t = q.list[(i + 1) % 4]
-                if runsOn(e, s, t) { score *= 0.85 }
-                if runsOn(e, t, s) { score *= 0.85 }
-            }
-            if score > bestScore { bestScore = score; best = o }
-        } } } }
+        }
+        var best: [Line]?, bestScore: Float = 0
+        for t in tries where t.frame != nil && t.score > bestScore { bestScore = t.score; best = t.frame }
         guard let o = best, let rough = corners(o) else { return nil }
         let fine = o.enumerated().map { i, l in l.frame ? l : refine(e, rough.list[i], rough.list[(i + 1) % 4]) ?? l }
         var q = rough

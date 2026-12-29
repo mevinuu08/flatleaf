@@ -183,4 +183,87 @@ final class CoreTests: XCTestCase {
             XCTAssert((16...500).contains(o.w) && (16...500).contains(o.h), "\(q) -> \(o.w)x\(o.h)")
         }
     }
+
+    // Marks
+
+    func testHighlighterFollowsTheLineOfPrint() {
+        let s = Stroke(pts: [Pt(0.6, 0.30), Pt(0.4, 0.31), Pt(0.2, 0.305)], width: 0.03).level(1.4)
+        XCTAssertEqual(s.pts.map(\.x), [0.2, 0.6]); XCTAssertEqual(s.pts[0].y, s.pts[1].y); XCTAssertEqual(s.pts[0].y, 0.305, accuracy: 0.001)
+        for t in [Stroke(pts: [Pt(0.2, 0.3), Pt(0.6, 0.4)], width: 0.03), Stroke(pts: [Pt(0.2, 0.3)], width: 0.03), Stroke(pts: [], width: 0.03)] { XCTAssertEqual(t.level(1.4), t) }
+    }
+
+    func testBoxesTurnWithThePage() {
+        var b = Stroke(pts: [Pt(0.1, 0.2), Pt(0.4, 0.3)], width: 0, color: 0xFF14171A, group: -1); let old = b.pts
+        for _ in 0..<4 { b = b.turned; XCTAssert(b.box) }
+        for (x, y) in Swift.zip(b.pts, old) { XCTAssertEqual(x.x, y.x, accuracy: 1e-5); XCTAssertEqual(x.y, y.y, accuracy: 1e-5) }
+    }
+
+    func testLookAndSlidersInTwoStepsGiveTheSameAsInOne() {
+        let s = noise(300, 400, 9)
+        for f in Look.allCases { let a = Filters.apply(s, f, 0.3, -0.2), b = Filters.adjust(Filters.look(s, f), 0.3, -0.2); XCTAssert((0..<a.count).allSatisfy { a.px[$0] == b.px[$0] }, "\(f)") }
+    }
+
+    // Backups
+
+    private func collect(_ zip: Data) throws -> [(part: Backup.Part, data: Data)] {
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString); try zip.write(to: u); defer { try? FileManager.default.removeItem(at: u) }
+        let f = try FileHandle(forReadingFrom: u); defer { try? f.close() }
+        var l: [(Backup.Part, Data)] = []; try Backup.read(f) { l.append(($0, $1)) }; return l
+    }
+    private func zip(from: UInt64 = 0, _ l: [(String, Data)]) throws -> Data { var o = Data(); let w = try Backup.Writer(from: from) { o.append($0) }; for (n, d) in l { try w.put(n, d) }; try w.finish(); return o }
+
+    func testBackupComesBackWhole() throws {
+        let big = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0 * 7) }), l = [("one/a.src.jpg", big), ("one/a.words.json", Data("[]".utf8)), ("one/b.src.jpg", Data()), ("one/doc.json", Data("{}".utf8))]
+        let got = try collect(zip(l))
+        XCTAssertEqual(got.map(\.part), [.photo("one", "a"), .words("one", "a"), .photo("one", "b"), .doc("one")]); XCTAssertEqual(got.map(\.data), l.map(\.1))
+        XCTAssertEqual(Backup.sum(Data("123456789".utf8)), 0xCBF43926)
+        // Many parts, and places past 4 GB.
+        XCTAssertEqual(try collect(zip((0..<700).map { ("d\($0)/doc.json", Data("\($0)".utf8)) })).count, 700)
+        XCTAssertEqual(try collect(zip(from: 5 << 30, l)).count, 4)
+    }
+
+    func testBackupsFromStrangersCannotDoHarm() throws {
+        for n in ["../a.src.jpg", "/etc/a.src.jpg", "one/../../b.src.jpg", "one/..src.jpg", "one/two/c.src.jpg", "one\\d.src.jpg", "one/gone", "one/a.1.jpg", "one/", ".src.jpg", "one/.src.jpg", "one/a.src.jpg/", "one/a.src.jpg\0.png", "é/doc.json", String(repeating: "x", count: 65) + "/doc.json", "", "/", "doc.json"] {
+            XCTAssertNil(Backup.part(n), n); XCTAssertEqual(try collect(zip([(n, Data("x".utf8))])).count, 0, n)
+        }
+        for d in [Data(), Data("not a zip".utf8), Data([0x50, 0x4B]), try zip([]).dropFirst(60)] { XCTAssertThrowsError(try collect(Data(d))) { XCTAssert($0 is Backup.NotOurs, "\($0)") } }
+    }
+
+    func testDamagedBackupIsNoticed() throws {
+        let z = try zip([("one/a.src.jpg", Data(count: 100_000)), ("one/doc.json", Data("{}".utf8)), ("two/a.src.jpg", Data(count: 100_000))])
+        XCTAssertThrowsError(try collect(z.prefix(150_000)))
+        var bent = z; bent[50_000] ^= 1; XCTAssertThrowsError(try collect(bent)) { XCTAssert($0 is Backup.Damaged) }
+        // Any single wrong byte, or an early end, is an error or harmless: never a crash.
+        let small = try zip([("one/a.src.jpg", Data("photo".utf8)), ("one/doc.json", Data("{}".utf8))])
+        for i in small.indices { var b = small; b[i] ^= 0xFF; _ = try? collect(b); _ = try? collect(small.prefix(i)) }
+    }
+
+    func testScansAreWrittenTheSameWayOnBothPhones() throws {
+        for from in ["android", "iphone"] {
+            let l = try collect(Data(contentsOf: Self.res.appendingPathComponent("backup-\(from).zip")))
+            XCTAssertEqual(l.count, 3, from)
+            guard case .photo(let d, let p) = l[0].part else { return XCTFail(from) }
+            XCTAssertEqual(l.map(\.part), [.photo(d, p), .words(d, p), .doc(d)]); XCTAssertEqual(l[0].data.prefix(2), Data([0xFF, 0xD8]))
+            let w = try Backup.words(l[1].data), s = try JSONDecoder().decode(Backup.Scan.self, from: l[2].data)
+            XCTAssertGreaterThan(w.count, 20); XCTAssertEqual(try Backup.words(Backup.json(w)), w)
+            XCTAssertEqual(s.id, d); XCTAssertEqual(s.title, "Größe № 7 “Lease”"); XCTAssertEqual(s.pages.map(\.id), [p])
+            let g = s.pages[0], ink = g.ink.map(\.stroke)
+            XCTAssertEqual(g.filter, "SHADOW"); XCTAssertEqual(g.quad.count, 8); XCTAssertEqual(g.turn, 1); XCTAssertEqual(g.bright, 0.25)
+            XCTAssertEqual(ink.map(\.color), [0x80FFE14D, 0xFF14171A]); XCTAssertEqual(ink.map(\.group), [-1, -2]); XCTAssertEqual(ink.map(\.box), [false, true]); XCTAssertEqual(ink[1].pts, [Pt(0.25, 0.5), Pt(0.75, 0.625)])
+            // Read, written and read again, nothing changes.
+            let again = try JSONDecoder().decode(Backup.Scan.self, from: JSONEncoder().encode(s)); XCTAssertEqual(again.pages[0].ink.map(\.stroke), ink); XCTAssertEqual(again.pages[0].quad, g.quad); XCTAssertEqual(again.modified, s.modified)
+        }
+    }
+
+    // Locked PDFs
+
+    #if canImport(CommonCrypto)
+    func testLockedPdfGivesNothingAway() throws {
+        func pdf(_ l: Locked?) throws -> Data { var o = Data(); let p = try Pdf(lock: l) { o.append($0) }; try p.page(Data(repeating: 0x5A, count: 500), 60, 80, .a4, [Word(text: "Quarterly", x: 0.1, y: 0.1, w: 0.3, h: 0.04, line: 0)]); try p.finish("Pay slip"); return o }
+        let open = try pdf(nil), shut = try pdf(Locked("secret"))
+        for s in [Data("0050006100790020"  .utf8), Data(repeating: 0x5A, count: 40), Data("00510075".utf8)] { XCTAssertNotNil(open.range(of: s)); XCTAssertNil(shut.range(of: s)) }
+        XCTAssertNil(shut.range(of: Data("secret".utf8))); XCTAssertNotEqual(shut, try pdf(Locked("secret")))
+        if let to = ProcessInfo.processInfo.environment["LOCKED_OUT"] { for (i, pw) in ["a", "correct horse battery", "pässwörd ✓ 密码", String(repeating: "x", count: 200)].enumerated() { try pdf(Locked(pw)).write(to: URL(fileURLWithPath: "\(to)/\(i).pdf")) } }
+    }
+    #endif
 }

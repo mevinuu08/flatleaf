@@ -10,9 +10,18 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -28,7 +37,7 @@ enum class Format(val label: String, val note: String, val ext: String, val mime
 
 object Export {
     /** Makes the files to share or save, in the app's cache. */
-    suspend fun make(ctx: Context, d: Doc, pages: List<Page>, f: Format, paper: Paper, small: Boolean): List<File> = withContext(Dispatchers.IO) {
+    suspend fun make(ctx: Context, d: Doc, pages: List<Page>, f: Format, paper: Paper, small: Boolean, password: String? = null): List<File> = withContext(Dispatchers.IO) {
         // Each export gets its own folder: the app that received the last one may still be reading it.
         val out = File(ctx.cacheDir, "out/${System.currentTimeMillis()}").apply { check(mkdirs()) { "no space" } }
         fun file(p: Page) = Store.outFile(d.id, p)
@@ -39,7 +48,7 @@ object Export {
         val base = fileName(d.title)
         when (f) {
             Format.PDF -> listOf(File(out, "$base.pdf").also { t -> t.outputStream().use { o ->
-                val pdf = Pdf(o)
+                val pdf = Pdf(o, password?.let { Locked(it) })
                 for (p in pages) {
                     val j = jpeg(p); val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(j, 0, j.size, b)
                     pdf.page(j, b.outWidth, b.outHeight, paper, Store.words(d.id, p))
@@ -68,6 +77,20 @@ object Export {
         i.clipData = android.content.ClipData.newRawUri("", uris[0]).apply { uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) } }
         ctx.startActivity(Intent.createChooser(i, null))
     }
+
+    /** Hands a PDF to Android's print window. */
+    fun print(ctx: Context, pdf: File, pages: Int) = (ctx.getSystemService(Context.PRINT_SERVICE) as PrintManager).print(pdf.nameWithoutExtension, object : PrintDocumentAdapter() {
+        override fun onLayout(old: PrintAttributes?, new: PrintAttributes, stop: CancellationSignal, done: LayoutResultCallback, extras: Bundle?) {
+            if (stop.isCanceled) done.onLayoutCancelled()
+            else done.onLayoutFinished(PrintDocumentInfo.Builder(pdf.name).setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).setPageCount(pages).build(), old != new)
+        }
+        override fun onWrite(ranges: Array<PageRange>, to: ParcelFileDescriptor, stop: CancellationSignal, done: WriteResultCallback) {
+            Store.scope.launch(Dispatchers.IO) {
+                runCatching { java.io.FileOutputStream(to.fileDescriptor).use { o -> pdf.inputStream().use { it.copyTo(o) } } }
+                    .onSuccess { done.onWriteFinished(arrayOf(PageRange.ALL_PAGES)) }.onFailure { done.onWriteFailed(null) }
+            }
+        }
+    }, null)
 
     suspend fun write(ctx: Context, file: File, to: Uri) = withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(to, "wt")!!.use { o -> file.inputStream().use { it.copyTo(o) } } }
 

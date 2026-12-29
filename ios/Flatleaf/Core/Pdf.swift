@@ -9,9 +9,15 @@ enum Paper: String, CaseIterable, Sendable {
     var size: (w: Float, h: Float) { switch self { case .auto: (0, 0); case .a4: (595.28, 841.89); case .letter: (612, 792) } }
 }
 
+/// Something that locks the contents of a PDF with a password.
+protocol PdfLock { var id: Data { get }; var entry: String { get }; func lock(_ d: Data) throws -> Data }
+
+extension Data { var hex: String { let c = Array("0123456789ABCDEF".utf8); return String(decoding: flatMap { [c[Int($0 >> 4)], c[Int($0 & 15)]] }, as: UTF8.self) } }
+
 /// Writes a PDF of JPEG pages with recognised words laid invisibly on top, so it can be searched and copied from.
 final class Pdf {
     private let out: (Data) throws -> Void
+    private let lock: PdfLock?
     private var pos = 0
     private var offsets: [Int] = []
     private var pages: [Int] = []
@@ -21,18 +27,21 @@ final class Pdf {
     private func put(_ s: String) throws { try put(Data(s.unicodeScalars.map { UInt8(truncatingIfNeeded: $0.value) })) }
     private func reserve() -> Int { offsets.append(-1); return offsets.count }
     private func obj(_ id: Int, _ body: String) throws { offsets[id - 1] = pos; try put("\(id) 0 obj\n\(body)\nendobj\n") }
-    private func stream(_ id: Int, _ dict: String, _ data: Data) throws {
+    /// Text inside the file's own notes. In a locked file it has to be locked as well.
+    private func text(_ b: Data) throws -> String { "<" + (try lock?.lock(b) ?? b).hex + ">" }
+    private func stream(_ id: Int, _ dict: String, _ plain: Data) throws {
+        let data = try lock?.lock(plain) ?? plain
         offsets[id - 1] = pos
         try put("\(id) 0 obj\n<<\(dict)/Length \(data.count)>>\nstream\n"); try put(data); try put("\nendstream\nendobj\n")
     }
 
-    init(_ out: @escaping (Data) throws -> Void) throws {
-        self.out = out
-        try put("%PDF-1.5\n%\u{e2}\u{e3}\u{cf}\u{d3}\n")
+    init(lock: PdfLock? = nil, _ out: @escaping (Data) throws -> Void) throws {
+        self.out = out; self.lock = lock
+        try put("%PDF-1.\(lock == nil ? 5 : 7)\n%\u{e2}\u{e3}\u{cf}\u{d3}\n")
         catalog = reserve(); tree = reserve(); font = reserve(); info = reserve()
         let cid = reserve(), uni = reserve(), desc = reserve()
         try obj(font, "<</Type/Font/Subtype/Type0/BaseFont/Hidden/Encoding/Identity-H/DescendantFonts[\(cid) 0 R]/ToUnicode \(uni) 0 R>>")
-        try obj(cid, "<</Type/Font/Subtype/CIDFontType2/BaseFont/Hidden/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/DW 500/FontDescriptor \(desc) 0 R>>")
+        try obj(cid, "<</Type/Font/Subtype/CIDFontType2/BaseFont/Hidden/CIDSystemInfo<</Registry \(text(Data("Adobe".utf8)))/Ordering \(text(Data("Identity".utf8)))/Supplement 0>>/DW 500/FontDescriptor \(desc) 0 R>>")
         try obj(desc, "<</Type/FontDescriptor/FontName/Hidden/Flags 4/FontBBox[0 0 500 1000]/ItalicAngle 0/Ascent 800/Descent -200/CapHeight 700/StemV 80>>")
         // Character codes are UTF-16 units, mapped to themselves 256 at a time (a range may not cross a high byte).
         var map = "/CIDInit/ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName/Hidden def\n/CMapType 2 def\n1 begincodespacerange\n<0000><FFFF>\nendcodespacerange\n"
@@ -78,12 +87,14 @@ final class Pdf {
 
     func finish(_ title: String) throws {
         try obj(tree, "<</Type/Pages/Count \(pages.count)/Kids[\(pages.map { "\($0) 0 R" }.joined(separator: " "))]>>")
-        try obj(catalog, "<</Type/Catalog/Pages \(tree) 0 R>>")
-        try obj(info, "<</Title<FEFF\(title.utf16.map { hex(Int($0), 4) }.joined())>/Producer(Flatleaf)>>")
+        try obj(catalog, "<</Type/Catalog/Pages \(tree) 0 R\(lock == nil ? "" : "/Extensions<</ADBE<</BaseVersion/1.7/ExtensionLevel 8>>>>")>>")
+        try obj(info, "<</Title \(text(Data([0xFE, 0xFF] + title.utf16.flatMap { [UInt8($0 >> 8), UInt8($0 & 255)] })))/Producer \(text(Data("Flatleaf".utf8)))>>")
+        var more = ""
+        if let lock { let e = reserve(); try obj(e, lock.entry); more = "/Encrypt \(e) 0 R/ID[<\(lock.id.hex)><\(lock.id.hex)>]" }
         let xref = pos
         try put("xref\n0 \(offsets.count + 1)\n0000000000 65535 f \n")
         for o in offsets { let s = String(o); try put(String(repeating: "0", count: max(0, 10 - s.count)) + s + " 00000 n \n") }
-        try put("trailer\n<</Size \(offsets.count + 1)/Root \(catalog) 0 R/Info \(info) 0 R>>\nstartxref\n\(xref)\n%%EOF\n")
+        try put("trailer\n<</Size \(offsets.count + 1)/Root \(catalog) 0 R/Info \(info) 0 R\(more)>>\nstartxref\n\(xref)\n%%EOF\n")
     }
 
     private func n(_ v: Float) -> String { String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), Double(v)) }

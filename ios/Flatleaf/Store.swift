@@ -2,6 +2,7 @@ import SwiftUI
 import Vision
 import PDFKit
 import OSLog
+import os
 
 let log = Logger(subsystem: "app.flatleaf.scan", category: "app")
 
@@ -31,6 +32,27 @@ struct Page: Identifiable, Hashable, Codable, Sendable {
 struct Doc: Identifiable, Hashable, Codable, Sendable {
     var id: String, title: String, autoTitle: Bool, created: Date, modified: Date
     var pages: [Page]
+}
+
+/// Scans as they are written in a backup, and back again.
+extension Backup.Scan {
+    init(_ d: Doc) {
+        func ms(_ t: Date) -> Int64 { Int64((t.timeIntervalSince1970 * 1000).rounded()) }
+        self.init(id: d.id, title: d.title, auto: d.autoTitle, created: ms(d.created), modified: ms(d.modified), pages: d.pages.map { p in
+            Backup.Sheet(id: p.id, quad: p.quad.list.flatMap { [$0.x, $0.y] }, filter: p.look.rawValue.uppercased(), bright: p.bright, contrast: p.contrast, turn: p.turn, erase: p.erase.map(Backup.Line.init), ink: p.ink.map(Backup.Line.init),
+                         w: p.w, h: p.h, rev: p.rev, ready: p.ready, text: p.text) })
+    }
+    var doc: Doc {
+        get throws {
+            func day(_ t: Int64) -> Date { Date(timeIntervalSince1970: Double(t) / 1000) }
+            return try Doc(id: id, title: title, autoTitle: auto, created: day(created), modified: day(modified), pages: pages.map { s in
+                guard s.quad.count == 8, let look = Look(rawValue: s.filter.lowercased()), s.w > 0, s.h > 0 else { throw Backup.Damaged() }
+                let q = (0..<4).map { Pt(s.quad[$0 * 2], s.quad[$0 * 2 + 1]) }
+                // Drawn again from the photo, whatever the backup says about finished pages.
+                return Page(id: s.id, quad: Quad(q[0], q[1], q[2], q[3]), look: look, bright: s.bright, contrast: s.contrast, turn: s.turn & 3, erase: s.erase.map(\.stroke), ink: s.ink.map(\.stroke), w: s.w, h: s.h, text: s.text)
+            })
+        }
+    }
 }
 
 /// Where everything is kept.
@@ -94,7 +116,13 @@ final class Store {
 
     /// Everything that changes files runs here, in the order it was asked for.
     private let disk = DispatchQueue(label: "app.flatleaf.disk", qos: .userInitiated)
+    /// Drawing and reading each go one page at a time, but side by side: the next page is drawn while the last is read.
     @ObservationIgnored private var tail: Task<Void, Never>?
+    @ObservationIgnored private var reading: Task<Void, Never>?
+    /// The newest state of each scan still to be saved, so that several changes in a row are saved once.
+    private let waiting = OSAllocatedUnfairLock(initialState: [String: Doc]())
+    /// What a backup is busy with, or nil.
+    private(set) var copying: String?
 
     private init() {}
 
@@ -115,18 +143,23 @@ final class Store {
             let age = -((try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast).timeIntervalSinceNow
             if u.lastPathComponent.hasPrefix("import") || (u.lastPathComponent.hasPrefix("out") && age > 86_400) { Files.remove(u) }
         }
-        return Files.list(Files.root).compactMap { dir -> Doc? in
-            let id = dir.lastPathComponent, json = Files.json(id)
-            // Photos whose scan was never saved, or was deleted. An unreadable scan is left alone.
-            if FileManager.default.fileExists(atPath: Files.gone(id).path) || !FileManager.default.fileExists(atPath: json.path) { Files.remove(dir); return nil }
-            do {
-                let d = try JSONDecoder().decode(Doc.self, from: Data(contentsOf: json))
-                // Files of deleted pages, if the app was closed before they were removed.
-                let keep = Set(d.pages.map(\.id) + ["doc"])
-                for f in Files.list(dir) where !keep.contains(Files.page(f)) { Files.remove(f) }
-                return d
-            } catch { log.error("cannot read a scan: \(error)"); return nil }
-        }.sorted { $0.modified > $1.modified }
+        let dirs = Files.list(Files.root), found = OSAllocatedUnfairLock(initialState: [Doc]())
+        // Several at a time: with many scans this is most of what the app does before it can be used.
+        DispatchQueue.concurrentPerform(iterations: dirs.count) { i in if let d = open(dirs[i]) { found.withLock { $0.append(d) } } }
+        return found.withLock { $0 }.sorted { $0.modified > $1.modified }
+    }
+
+    private nonisolated static func open(_ dir: URL) -> Doc? {
+        let id = dir.lastPathComponent, json = Files.json(id)
+        // Photos whose scan was never saved, or was deleted. An unreadable scan is left alone.
+        if FileManager.default.fileExists(atPath: Files.gone(id).path) || !FileManager.default.fileExists(atPath: json.path) { Files.remove(dir); return nil }
+        do {
+            let d = try JSONDecoder().decode(Doc.self, from: Data(contentsOf: json))
+            // Files of deleted pages, if the app was closed before they were removed.
+            let keep = Set(d.pages.map(\.id) + ["doc"])
+            for f in Files.list(dir) where !keep.contains(Files.page(f)) { Files.remove(f) }
+            return d
+        } catch { log.error("cannot read a scan: \(error)"); return nil }
     }
 
     func doc(_ id: String) -> Doc? { docs.first { $0.id == id } }
@@ -137,7 +170,9 @@ final class Store {
 
     private func put(_ d: Doc) {
         if let i = docs.firstIndex(where: { $0.id == d.id }) { docs[i] = d } else { docs.insert(d, at: 0) }
-        disk.async {
+        let id = d.id; waiting.withLock { $0[id] = d }
+        disk.async { [waiting] in
+            guard let d = waiting.withLock({ $0.removeValue(forKey: id) }) else { return }
             do {
                 try FileManager.default.createDirectory(at: Files.dir(d.id), withIntermediateDirectories: true)
                 try JSONEncoder().encode(d).write(to: Files.json(d.id), options: .atomic)
@@ -195,6 +230,8 @@ final class Store {
         if importing > 0 { message = "Wait until the import has finished."; return }
         settle()
         work { [self] in
+            // Pages are only handed over to be read from the queue this runs in, so nothing is read while files are copied.
+            await reading?.value
             let all = ids.compactMap(doc)
             guard let first = all.first, all.count > 1 else { return }
             let ok: Bool = await withCheckedContinuation { c in disk.async {
@@ -208,11 +245,102 @@ final class Store {
             } }
             if !ok { message = "Could not combine them. Nothing was changed."; return }
             guard var now = doc(first.id) else { return }
-            let rest = all.dropFirst().compactMap { doc($0.id) }, more = rest.flatMap(\.pages)
+            let rest = all.dropFirst().compactMap { doc($0.id) }, more = there(first.id, rest.flatMap(\.pages))
             now.pages += more; now.modified = Date(); put(now)
             for p in more where p.unfinished { make(first.id, p.id) }
             drop(rest.map(\.id)); message = "Combined into “\(now.title)”."
         }
+    }
+
+    /// Pages whose files were just copied to `doc`. One that was drawn anew in the meantime has to be drawn there too.
+    private func there(_ doc: String, _ l: [Page]) -> [Page] { l.map { p in var q = p; if q.ready && !FileManager.default.fileExists(atPath: Files.out(doc, p).path) { q.ready = false }; return q } }
+
+    /// Puts copies of some pages in a scan of their own.
+    func copyOut(_ doc: String, _ ids: Set<String>) {
+        work { [self] in
+            await reading?.value
+            let id = Self.newId()
+            let ok: Bool = await withCheckedContinuation { c in disk.async {
+                do {
+                    try FileManager.default.createDirectory(at: Files.dir(id), withIntermediateDirectories: true)
+                    for f in Files.list(Files.dir(doc)) where ids.contains(Files.page(f)) { try FileManager.default.copyItem(at: f, to: Files.dir(id).appending(path: f.lastPathComponent)) }
+                    c.resume(returning: true)
+                } catch { log.error("copy: \(error)"); c.resume(returning: false) }
+            } }
+            guard ok, let d = self.doc(doc), case let pages = there(id, d.pages.filter { ids.contains($0.id) }), !pages.isEmpty else { message = "Could not copy the pages. Is the storage full?"; drop([id]); return }
+            let now = Date()
+            put(Doc(id: id, title: String(d.title.prefix(112)) + ", part", autoTitle: false, created: now, modified: now, pages: pages)); message = "Copied to a new scan."
+            for p in pages where p.unfinished { make(id, p.id) }
+        }
+    }
+
+    // MARK: Keeping a copy of everything
+
+    /// Writes every scan into one file and returns it. The file is made in a temporary place, to be put where the person likes.
+    func backUp() async -> URL? {
+        if copying != nil { return nil }
+        settle(); let all = docs.filter { !$0.pages.isEmpty }; copying = "Backing up…"; defer { copying = nil }
+        do {
+            let out = Files.temp("out"), day = Date().formatted(.iso8601.year().month().day())
+            return try await offMain {
+                try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+                let to = out.appending(path: "Flatleaf backup \(day).zip")
+                do {
+                    try Data().write(to: to)
+                    let h = try FileHandle(forWritingTo: to); defer { try? h.close() }
+                    let zip = try Backup.Writer { try h.write(contentsOf: $0) }
+                    for (i, d) in all.enumerated() {
+                        Task { @MainActor in if self.copying != nil { self.copying = "Backing up \(i + 1) of \(all.count)…" } }
+                        var kept: [Page] = []
+                        for p in d.pages {
+                            // A page deleted a moment ago has no photo any more, and is left out.
+                            guard let photo = try? Data(contentsOf: Files.src(d.id, p.id)) else { continue }
+                            try autoreleasepool { try zip.put("\(d.id)/\(p.id).src.jpg", photo); let w = Files.words(d.id, p); if !w.isEmpty { try zip.put("\(d.id)/\(p.id).words.json", Backup.json(w)) } }
+                            kept.append(p)
+                        }
+                        if !kept.isEmpty { var d = d; d.pages = kept; try zip.put("\(d.id)/doc.json", JSONEncoder().encode(Backup.Scan(d))) }
+                    }
+                    try zip.finish()
+                } catch { Files.remove(out); throw error }
+                return to
+            }
+        } catch { log.error("backup: \(error)"); message = "The backup could not be made. Is there enough space?"; return nil }
+    }
+
+    /// Adds the scans in a backup that are not here already.
+    func bringBack(_ from: URL) async {
+        if copying != nil { return }
+        settle(); copying = "Reading the backup…"; defer { copying = nil }
+        // A scan deleted a moment ago may still be on its way out.
+        await withCheckedContinuation { c in disk.async { c.resume() } }
+        let here = Set(docs.map(\.id)), count = OSAllocatedUnfairLock(initialState: (new: 0, bad: 0, same: Set<String>()))
+        var fault: Error?
+        do {
+            try await offMain {
+                let open = from.startAccessingSecurityScopedResource(); defer { if open { from.stopAccessingSecurityScopedResource() } }
+                let f = try FileHandle(forReadingFrom: from); defer { try? f.close() }
+                func into(_ d: String) throws { try FileManager.default.createDirectory(at: Files.dir(d), withIntermediateDirectories: true) }
+                try Backup.read(f) { part, data in try autoreleasepool {
+                    switch part {
+                    case .photo(let d, let p): if here.contains(d) { return }; try into(d); try data.write(to: Files.src(d, p))
+                    case .words(let d, let p): if here.contains(d) { return }; try into(d); if let w = try? Backup.words(data) { try JSONEncoder().encode(w).write(to: Files.words(d, p)) }
+                    case .doc(let id):
+                        if here.contains(id) { count.withLock { _ = $0.same.insert(id) }; return }
+                        guard var d = try? JSONDecoder().decode(Backup.Scan.self, from: data).doc else { count.withLock { $0.bad += 1 }; Files.remove(Files.dir(id)); return }
+                        d.id = id; d.pages = d.pages.filter { FileManager.default.fileExists(atPath: Files.src(id, $0.id).path) }
+                        if d.pages.isEmpty { count.withLock { $0.bad += 1 }; Files.remove(Files.dir(id)); return }
+                        let n = count.withLock { $0.new += 1; return $0.new }, scan = d
+                        DispatchQueue.main.sync { MainActor.assumeIsolated { self.put(scan); self.copying = "Brought back \(n)…"; for p in scan.pages { self.make(scan.id, p.id) } } }
+                    }
+                } }
+            }
+        } catch { log.error("restore: \(error)"); fault = error }
+        let (new, bad, same) = count.withLock { ($0.new, $0.bad, $0.same.count) }, brought = "Brought back \(Flatleaf.count(new, "scan"))."
+        message = fault is Backup.NotOurs ? "That file is not a Flatleaf backup."
+            : fault != nil && new == 0 ? "The backup could not be read. It may be damaged, or the storage may be full."
+            : fault != nil || bad > 0 ? brought + " The rest of the backup is damaged, or the storage is full."
+            : new == 0 ? "Everything in that backup is already here."
+            : same > 0 ? brought + " The other \(same) \(same == 1 ? "was" : "were") already here." : brought
     }
 
     func deletePages(_ doc: String, _ ids: Set<String>) {
@@ -361,9 +489,9 @@ final class Store {
     // MARK: Making pictures and reading text
 
     /// Runs one job at a time, in order, and asks iOS for a little time to finish it if the app is left.
-    private func work(_ f: @escaping () async -> Void) {
-        let before = tail
-        tail = Task {
+    private func work(_ queue: ReferenceWritableKeyPath<Store, Task<Void, Never>?> = \.tail, _ f: @escaping () async -> Void) {
+        let before = self[keyPath: queue]
+        self[keyPath: queue] = Task {
             await before?.value
             var pass = UIBackgroundTaskIdentifier.invalid
             pass = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(pass); pass = .invalid }
@@ -393,12 +521,22 @@ final class Store {
                     }
                 } else if now.sameEdits(p) { set(doc, id, touch: false) { $0.failed = true }; message = "A page could not be processed. Its photo is still saved." }
             }
-            work { await self.read(doc, id) }
+            work(\.reading) { await self.read(doc, id) }
         }
     }
 
+    /// The last page drawn, before its look. Let go by itself when memory runs short.
+    private final class Kept { let key: [AnyHashable], pic: Img; init(_ k: [AnyHashable], _ p: Img) { key = k; pic = p }
+        static func key(_ doc: String, _ p: Page) -> [AnyHashable] { [doc, p.id, p.quad, p.turn, p.erase] } }
+    private nonisolated(unsafe) static let kept = NSCache<NSString, Kept>()
+
     private nonisolated static func render(_ doc: String, _ p: Page) throws -> Page {
-        var i = base(try Pictures.decode(Files.src(doc, p.id), 3200), p, 3000)
+        // Trying another look or signing a page does not start from the photo again.
+        let key = Kept.key(doc, p)
+        var i: Img
+        if let k = kept.object(forKey: "last"), k.key == key { i = k.pic } else {
+            kept.removeAllObjects(); i = base(try Pictures.decode(Files.src(doc, p.id), 3200), p, 3000); kept.setObject(Kept(key, i), forKey: "last")
+        }
         i = Filters.apply(i, p.look, p.bright, p.contrast)
         let c = Pictures.cg(i, ink: p.ink)
         var n = p; n.w = c.width; n.h = c.height; n.rev += 1; n.ready = true
@@ -420,11 +558,12 @@ final class Store {
         guard let p = page(doc, id), p.ready, p.text == nil else { return }
         var words: [Word]?
         do { words = try await offMain { try Reader.words(Files.out(doc, p)) } } catch { log.error("read: \(error)") }
-        guard let now = page(doc, id), now.sameEdits(p) else { return }
+        // Edited while it was being read: it will be read again.
+        guard let now = page(doc, id), now.ready, now.rev == p.rev else { return }
         guard let words else { set(doc, id, touch: false) { $0.unread = true }; return }
         disk.async { try? JSONEncoder().encode(words).write(to: Files.words(doc, id), options: .atomic) }
         let lines = Dictionary(grouping: words, by: \.line).sorted { $0.key < $1.key }
-        set(doc, id, touch: false) { $0.text = lines.map { $0.value.map(\.text).joined(separator: " ") }.joined(separator: "\n") }
+        set(doc, id, touch: false) { $0.unread = false; $0.text = lines.map { $0.value.map(\.text).joined(separator: " ") }.joined(separator: "\n") }
         if nameFromHeading, var d = self.doc(doc), d.autoTitle, d.pages.first?.id == id, let t = suggestTitle(words, Float(p.w) / Float(p.h)) { d.title = t; d.autoTitle = false; put(d) }
     }
 }
