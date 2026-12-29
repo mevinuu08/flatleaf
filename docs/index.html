@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Flatleaf, a free document scanner that stays on your phone</title>
+<meta name="description" content="Take a photo of a page and get a clean, searchable PDF. Free for Android, iPhone and iPad. No account, no ads, no internet needed.">
+<link rel="canonical" href="https://mevinuu08.github.io/flatleaf/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Flatleaf, a free document scanner">
+<meta property="og:description" content="Take a photo of a page and get a clean, searchable PDF. Nothing leaves your phone.">
+<meta property="og:url" content="https://mevinuu08.github.io/flatleaf/">
+<meta property="og:image" content="https://mevinuu08.github.io/flatleaf/site/social.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="A crooked photo of a page on a table, next to the same page flat and clean">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="site/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="site/icon-180.png">
+<link rel="preload" href="site/alegreya-sans-extrabold.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face { font-family: "Alegreya Sans"; font-weight: 400; font-display: swap; src: url(site/alegreya-sans-regular.woff2) format("woff2"); }
+@font-face { font-family: "Alegreya Sans"; font-weight: 700; font-display: swap; src: url(site/alegreya-sans-bold.woff2) format("woff2"); }
+@font-face { font-family: "Alegreya Sans"; font-weight: 800; font-display: swap; src: url(site/alegreya-sans-extrabold.woff2) format("woff2"); }
+
+/* The app's own colours */
+:root {
+  color-scheme: light dark;
+  --field: #dce6cd; --sheet: #f1f5e8; --ink: #26261a; --soft: #515b43; --line: #aebd99;
+  --leaf: #3b6a2f; --on-leaf: #fbfdf5; --pale: #c6d8af; --on-pale: #24401b;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --field: #1b1d14; --sheet: #282b1f; --ink: #e8eadb; --soft: #b4baa0; --line: #565c48;
+    --leaf: #a9ce8b; --on-leaf: #16290f; --pale: #3a4a2e; --on-pale: #dcebc9;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; accent-color: var(--leaf); }
+body { margin: 0; background: var(--field); color: var(--ink); font: 400 1.25rem/1.5 "Alegreya Sans", "Gill Sans", "Trebuchet MS", sans-serif; }
+img { display: block; max-width: 100%; height: auto; }
+a { color: inherit; text-underline-offset: .18em; text-decoration-thickness: 1.5px; }
+a:focus-visible, input:focus-visible, .screens:focus-visible { outline: 3px solid var(--leaf); outline-offset: 4px; border-radius: 8px; }
+h1, h2, h3 { font-weight: 800; line-height: 1.05; letter-spacing: -.015em; margin: 0; text-wrap: balance; }
+p { margin: 0; text-wrap: pretty; }
+.wrap { width: min(100% - 2.5rem, 70rem); margin-inline: auto; }
+
+header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.25rem; }
+.name { display: flex; align-items: center; gap: .6rem; font-weight: 800; font-size: 1.6rem; text-decoration: none; }
+.name img { width: 2.4rem; height: 2.4rem; border-radius: .6rem; }
+header nav { display: flex; gap: 1.5rem; font-size: 1.1rem; }
+
+.top { display: grid; gap: 2.5rem; align-items: center; padding-block: 1.5rem 4rem; }
+h1 { font-size: clamp(2.9rem, 1.7rem + 5vw, 5.1rem); line-height: .98; }
+h1 span { display: inline-block; }
+.lead { margin-top: 1.4rem; font-size: clamp(1.25rem, 1.1rem + .6vw, 1.5rem); line-height: 1.42; max-width: 32ch; color: var(--soft); }
+.get { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 2rem; }
+/* Slightly uneven corners, like the buttons in the app */
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 3.6rem; padding: .7rem 1.7rem; font-weight: 700; font-size: 1.25rem; line-height: 1.15; text-decoration: none;
+  background: var(--leaf); color: var(--on-leaf); border-radius: 1.9rem 1.7rem 1.95rem 1.65rem / 1.75rem 1.95rem 1.65rem 1.9rem; }
+.btn.second { background: var(--pale); color: var(--on-pale); }
+.btn:hover { text-decoration: underline; }
+.small { margin-top: 1rem; font-size: 1.05rem; color: var(--soft); }
+
+.demo { width: min(100%, 27rem); margin-inline: auto; }
+.stage { position: relative; aspect-ratio: 3 / 4; overflow: hidden; border-radius: .6rem; background: var(--sheet); container-type: size; }
+.stage > img, .stage svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lift { position: absolute; left: 0; top: 0; width: 100cqw; aspect-ratio: 1283 / 1879; transform-origin: 0 0; visibility: hidden; box-shadow: 0 .4cqw 5cqw rgb(20 20 10 / .35); }
+.lift img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.corners { transition: opacity .2s; }
+.demo label { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .9rem; margin-top: 1rem; font-weight: 700; font-size: 1.1rem; }
+.demo input { width: 100%; height: 2.75rem; margin: 0; cursor: grab; }
+.demo[data-still] label { display: none; }
+
+.sheet { position: relative; background: var(--sheet); padding-block: 3rem 4.5rem; }
+.sheet > svg { position: absolute; left: 0; bottom: calc(100% - 1px); width: 100%; height: clamp(1.2rem, 3vw, 2.6rem); fill: var(--sheet); }
+h2 { font-size: clamp(2.1rem, 1.5rem + 2.4vw, 3.2rem); }
+.screens { display: flex; gap: 1.5rem; margin-top: 2.25rem; padding: .25rem max(1.25rem, (100% - 70rem) / 2) 1.25rem; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: max(1.25rem, (100% - 70rem) / 2); }
+.screens figure { flex: 1 0 13rem; max-width: 15rem; margin: 0; scroll-snap-align: start; }
+.screens img { width: 100%; border-radius: 1.1rem; border: 1.5px solid var(--line); }
+figcaption { margin-top: .8rem; font-size: 1.1rem; line-height: 1.35; color: var(--soft); }
+figcaption b { display: block; color: var(--ink); font-size: 1.25rem; }
+
+.can { padding-block: 4.5rem 6rem; display: grid; gap: 2rem; }
+.can dl { margin: 0; }
+.can dl > div { padding-block: 1.1rem; border-top: 1.5px solid var(--line); }
+.can dl > div:last-child { border-bottom: 1.5px solid var(--line); }
+dt { font-weight: 800; font-size: 1.4rem; line-height: 1.2; }
+dd { margin: .2rem 0 0; color: var(--soft); max-width: 58ch; }
+
+.install { display: grid; gap: 3.5rem; }
+.install h3 { font-size: 1.9rem; }
+.install p, .install ol { margin-top: 1rem; max-width: 52ch; }
+.install ol { padding-left: 1.4rem; margin-bottom: 0; }
+.install li { padding-left: .3rem; margin-bottom: .5rem; }
+.install li::marker { font-weight: 800; color: var(--leaf); }
+.install .btn { margin-top: 1.4rem; }
+.qr { display: none; }
+
+footer { background: var(--sheet); padding-block: 0 3rem; font-size: 1.1rem; color: var(--soft); }
+footer .wrap { border-top: 1.5px solid var(--line); padding-top: 1.5rem; display: flex; flex-wrap: wrap; gap: .5rem 1.75rem; }
+
+@media (min-width: 52rem) {
+  .top { grid-template-columns: 1.12fr 1fr; gap: 4rem; padding-block: 1.5rem 6rem; }
+  .can { grid-template-columns: 1fr 1.6fr; gap: 4rem; }
+  .can dl > div { display: grid; grid-template-columns: 11rem 1fr; gap: 1.5rem; }
+  dd { margin: 0; }
+  .install { grid-template-columns: 1fr 1fr; gap: 5rem; margin-top: 2.5rem; }
+  /* Only useful when the reader is not already on the phone */
+  .qr { display: flex; align-items: center; gap: 1.25rem; margin-top: 2.25rem; font-size: 1.1rem; line-height: 1.35; color: var(--soft); max-width: 24rem; }
+  .qr img { flex: none; width: 6.5rem; height: 6.5rem; padding: .5rem; background: #fff; border-radius: .5rem; }
+}
+@media (max-width: 30rem) { .get .btn { flex: 1 1 100%; } header nav a:first-child { display: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="name" href="./"><img src="site/icon.svg" alt="" width="38" height="38">Flatleaf</a>
+    <nav aria-label="Main"><a href="#install">How to install</a><a href="https://github.com/mevinuu08/flatleaf">GitHub</a></nav>
+  </header>
+</div>
+<main>
+  <section class="wrap top">
+    <div>
+      <h1><span>Take a photo.</span> <span>Get a clean page.</span></h1>
+      <p class="lead">Flatleaf finds the paper, pulls it straight, clears the shadows and saves a PDF you can search. All of it happens on your phone.</p>
+      <div class="get">
+        <a class="btn" href="https://github.com/mevinuu08/flatleaf/releases/download/v1.3/Flatleaf-1.3.apk">Download for Android</a>
+        <a class="btn second" href="#iphone">Get it on iPhone</a>
+      </div>
+      <p class="small">Free. No account, no ads. Android 8 or later, 22 MB.</p>
+      <div class="qr"><img src="site/qr.svg" alt="QR code for this page" width="104" height="104"><p>On a computer? Point your phone’s camera here to open this page on it.</p></div>
+    </div>
+    <div class="demo" id="demo" data-still>
+      <div class="stage">
+        <img src="site/fern-photo.webp" width="1050" height="1400" fetchpriority="high" alt="A sheet of paper photographed at an angle on a wooden table, half in shadow">
+        <img src="site/table.webp" width="1050" height="1400" alt="" id="table" style="opacity:0">
+        <div class="lift" id="lift"><img src="site/fern-flat.webp" alt="" width="860" height="1259"><img src="site/fern-clean.webp" alt="" width="860" height="1259" id="clean"></div>
+        <svg class="corners" id="corners" viewBox="0 0 750 1000" aria-hidden="true"><path d="M129.3 112.5 628.6 87.8 699.4 882.8 58.5 912.6Z" fill="none" stroke="#c4e59b" stroke-width="5"/><g fill="#c4e59b" stroke="#26261a" stroke-width="4"><circle cx="129.3" cy="112.5" r="17"/><circle cx="628.6" cy="87.8" r="17"/><circle cx="699.4" cy="882.8" r="17"/><circle cx="58.5" cy="912.6" r="17"/></g></svg>
+      </div>
+      <label><span>Photo</span><input type="range" id="flat" min="0" max="100" value="0" aria-label="Flatten the page"><span>Page</span></label>
+    </div>
+  </section>
+
+  <section class="sheet">
+    <svg viewBox="0 0 1000 40" preserveAspectRatio="none" aria-hidden="true"><path d="M0 26C180 2 390 -4 610 12S900 30 1000 16V40H0Z"/></svg>
+    <div class="wrap"><h2>What it looks like</h2></div>
+    <div class="screens" tabindex="0" role="group" aria-label="Screens of the app">
+      <figure><img src="site/screen-home.webp" width="720" height="1520" loading="lazy" alt="The list of scans: a poster, a recipe and a receipt"><figcaption><b>Your scans</b>Search for any word inside them.</figcaption></figure>
+      <figure><img src="site/screen-crop.webp" width="720" height="1520" loading="lazy" alt="The crop screen, with a green frame around the page in the photo"><figcaption><b>Crop</b>It finds the edges. You can move them.</figcaption></figure>
+      <figure><img src="site/screen-look.webp" width="720" height="1520" loading="lazy" alt="The look screen, with small previews of each look under the page"><figcaption><b>Look</b>Clean, gray, black and white, or as it was.</figcaption></figure>
+      <figure><img src="site/screen-send.webp" width="720" height="1520" loading="lazy" alt="The send screen, with PDF, images and text to choose from"><figcaption><b>Send or save</b>As a PDF, pictures or plain text.</figcaption></figure>
+      <figure><img src="site/screen-dark.webp" width="720" height="1520" loading="lazy" alt="The list of scans in the dark theme"><figcaption><b>Dark</b>Follows your phone’s setting.</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="wrap can">
+    <h2>What it can do</h2>
+    <dl>
+      <div><dt>Scan or import</dt><dd>Use the camera, or bring in photos and PDFs you already have.</dd></div>
+      <div><dt>Fix a page</dt><dd>Crop it, turn it, change its look, or rub out a stain and get clean paper back.</dd></div>
+      <div><dt>Sign it</dt><dd>Write your name with a finger once, then drag it onto any page.</dd></div>
+      <div><dt>Read the words</dt><dd>Copy text out of a page, or search all your scans for it.</dd></div>
+      <div><dt>Keep it private</dt><dd>Flatleaf never goes online and has no account. Your scans leave your phone only when you send them.</dd></div>
+    </dl>
+  </section>
+
+  <section class="sheet" id="install">
+    <svg viewBox="0 0 1000 40" preserveAspectRatio="none" aria-hidden="true"><path d="M0 14C160 34 330 32 520 16S860 -4 1000 22V40H0Z"/></svg>
+    <div class="wrap">
+      <h2>How to install</h2>
+      <div class="install" style="margin-top:2.25rem">
+        <div id="android">
+          <h3>Android</h3>
+          <ol>
+            <li>Download the app on your phone.</li>
+            <li>Open the file from your downloads.</li>
+            <li>If Android asks, allow your browser to install apps, then press Install.</li>
+          </ol>
+          <a class="btn" href="https://github.com/mevinuu08/flatleaf/releases/download/v1.3/Flatleaf-1.3.apk">Download for Android</a>
+          <p class="small">It isn’t in the Play Store, which is why Android asks. Scanning with the camera hasn’t been tested on a real phone yet. If it gives you trouble, import a photo instead and <a href="https://github.com/mevinuu08/flatleaf/issues">tell us</a>.</p>
+        </div>
+        <div id="iphone">
+          <h3>iPhone and iPad</h3>
+          <p>Apple doesn’t let you install a downloaded app directly, and Flatleaf isn’t in the App Store yet. For now you need a computer:</p>
+          <ol>
+            <li>Download the iPhone file on a Windows PC or a Mac.</li>
+            <li>Install it on your device with a tool such as AltStore or Sideloadly, using your own Apple account.</li>
+            <li>With a free Apple account, do this again every 7 days. Your scans stay.</li>
+          </ol>
+          <a class="btn second" href="https://github.com/mevinuu08/flatleaf/releases/download/v1.3/Flatleaf-unsigned.ipa">Download the iPhone file</a>
+          <p class="small">Needs iOS 17 or later. So far it has been tested only on simulated iPhones and iPads. With a Mac you can also <a href="https://github.com/mevinuu08/flatleaf/blob/main/docs/building.md">build it in Xcode</a>.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap"><a href="https://github.com/mevinuu08/flatleaf">Source code</a><a href="https://github.com/mevinuu08/flatleaf/issues">Report a problem</a><a href="https://github.com/mevinuu08/flatleaf/releases">All versions</a><span>Free under the MIT licence</span></div></footer>
+<script>
+// Moves the page from where it lies in the photo to where the app puts it. The corners are the ones the app found.
+{
+  const $ = id => document.getElementById(id), demo = $('demo'), input = $('flat'), lift = $('lift')
+  const from = [[.17246, .11253], [.83809, .08784], [.93257, .88279], [.07804, .91258]], ratio = 1283 / 1879 / .75
+  const h = .93, w = h * ratio, l = (1 - w) / 2, t = (1 - h) / 2, to = [[l, t], [l + w, t], [l + w, t + h], [l, t + h]]
+  const ease = x => x * x * (3 - 2 * x), part = (x, a, b) => ease(Math.min(1, Math.max(0, (x - a) / (b - a))))
+  function matrix(q, W, H) { // unit square to four corners, then scaled to the element's size
+    const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q, a = x1 - x2, b = x3 - x2, c = x0 - x1 + x2 - x3, d = y1 - y2, e = y3 - y2, f = y0 - y1 + y2 - y3
+    const n = a * e - b * d, g = (c * e - b * f) / n, k = (a * f - c * d) / n
+    return `matrix3d(${[(x1 - x0 + g * x1) / W, (y1 - y0 + g * y1) / W, 0, g / W, (x3 - x0 + k * x3) / H, (y3 - y0 + k * y3) / H, 0, k / H, 0, 0, 1, 0, x0, y0, 0, 1].join()})`
+  }
+  function draw() {
+    const v = input.value / 100, m = part(v, .08, .8), box = lift.parentElement
+    const q = from.map(([x, y], i) => [(x + (to[i][0] - x) * m) * box.clientWidth, (y + (to[i][1] - y) * m) * box.clientHeight])
+    lift.style.transform = matrix(q, lift.offsetWidth, lift.offsetHeight)
+    lift.style.visibility = v > 0 ? 'visible' : 'hidden'
+    $('table').style.opacity = part(v, 0, .06) * (1 - part(v, .35, .95))
+    box.firstElementChild.style.opacity = v > .06 ? 0 : 1
+    $('clean').style.opacity = part(v, .5, 1)
+    $('corners').style.opacity = 1 - part(v, .02, .2)
+  }
+  demo.removeAttribute('data-still')
+  let playing = 0
+  input.addEventListener('input', () => { cancelAnimationFrame(playing); draw() })
+  new ResizeObserver(draw).observe(lift.parentElement)
+  // Plays once, unless the reader prefers less motion or has already moved the slider
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) Promise.all([...demo.querySelectorAll('img')].map(i => i.decode().catch(() => {}))).then(() => {
+    if (input.value > 0) return
+    const start = performance.now() + 1100
+    const step = now => { const x = Math.min(1, Math.max(0, (now - start) / 2200)); input.value = x * 100; draw(); if (x < 1) playing = requestAnimationFrame(step) }
+    playing = requestAnimationFrame(step)
+  })
+}
+</script>
+</body>
+</html>

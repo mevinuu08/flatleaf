@@ -1,64 +1,58 @@
-# Flatleaf
+<a href="https://mevinuu08.github.io/flatleaf/"><img src="docs/site/banner.webp" alt="Flatleaf. Take a photo, get a clean page. A free document scanner that keeps everything on your phone."></a>
 
-A document scanner for Android 8.0 and later, and for iPhone and iPad with iOS 17 and later. It finds the page in a photo, flattens it, cleans it up, reads the text and saves a searchable PDF, all on the device. It has no accounts, ads or purchases, and never goes online.
+<p align="center">
+<a href="https://github.com/mevinuu08/flatleaf/releases/download/v1.3/Flatleaf-1.3.apk"><img src="docs/site/button-android.png" height="56" alt="Download for Android"></a>&nbsp;
+<a href="#install-on-iphone-or-ipad"><img src="docs/site/button-iphone.png" height="56" alt="Get it on iPhone"></a>&nbsp;
+<a href="https://mevinuu08.github.io/flatleaf/"><img src="docs/site/button-website.png" height="56" alt="Visit the website"></a>
+</p>
 
-![Flatleaf's screens: scans, pages, looks, saving, and the dark theme](docs/screens.png)
+Flatleaf finds the paper in a photo, pulls it straight, clears the shadows and saves a PDF you can search. It is free, with no account and no ads, and it never goes online: your scans leave your phone only when you send them.
+
+![Five screens: your scans, crop, look, send or save, and the dark theme](docs/site/screens.webp)
+
+- **Scan or import.** Use the camera, or bring in photos and PDFs you already have.
+- **Fix a page.** Crop it, turn it, change its look, or rub out a stain and get clean paper back.
+- **Sign it.** Write your name with a finger once, then drag it onto any page.
+- **Read the words.** Copy text out of a page, or search all your scans for it.
+- **Send or save** as a PDF, pictures or plain text.
 
 ## Install on Android
 
-Download the APK from [Releases](https://github.com/mevinuu08/flatleaf/releases/latest), open it on the phone and allow installing from that source. It runs on ARM phones (arm64-v8a and armeabi-v7a).
+For Android 8 or later.
 
-Version 1.3 was tested on Android 11, 14 and 15 test phones without a camera, so live camera scanning has not been tested yet. Importing photos has.
+1. On your phone, [download the app](https://github.com/mevinuu08/flatleaf/releases/download/v1.3/Flatleaf-1.3.apk) (22 MB).
+2. Open the file from your downloads.
+3. If Android asks, allow your browser to install apps, then press Install.
+
+It isn't in the Play Store, which is why Android asks. Version 1.3 was tested on Android 11, 14 and 15 test phones without a camera, so live camera scanning has not been tested yet. Importing photos has.
 
 ## Install on iPhone or iPad
 
-Apple doesn't let an iPhone install an app straight from a download, and Flatleaf is not in the App Store. There are two ways to put it on your own device with a free Apple account. Either way it stops opening after 7 days until you install it again the same way; your scans stay.
+For iOS 17 or later. Apple doesn't let you install a downloaded app directly, and Flatleaf isn't in the App Store yet, so for now you need a computer:
 
-- **With a Mac:** open `ios/Flatleaf.xcodeproj` in Xcode 16 or later. Under *Signing & Capabilities* choose your own team and change the bundle identifier to something of your own, then connect the device and press Run.
-- **With a Windows PC or a Mac:** download `Flatleaf-unsigned.ipa` from [Releases](https://github.com/mevinuu08/flatleaf/releases/latest) and install it with a sideloading tool such as AltStore or Sideloadly. These are made by others and ask for your Apple account.
+1. On a Windows PC or a Mac, [download the iPhone file](https://github.com/mevinuu08/flatleaf/releases/download/v1.3/Flatleaf-unsigned.ipa).
+2. Install it on your device with a sideloading tool such as AltStore or Sideloadly. These are made by others and ask for your Apple account.
+3. With a free Apple account, do this again every 7 days. Your scans stay.
 
-![Flatleaf on iPhone: scans, pages, signing, saving, and the dark theme](docs/screens-ios.png)
+With a Mac you can also [build it in Xcode](docs/building.md#build-for-iphone). The iPhone version has been tested on simulated iPhones and iPads only, so scanning with the camera, the Face ID lock and installing the file have not been tried on a real device yet.
 
-The iPhone version has been tested on simulators only: iPhone 17 and iPad with iOS 26, and iPhone SE with iOS 18. Simulators have no camera, so scanning with the camera, the Face ID lock and installing the unsigned file have not been tried on a real device yet.
+<details>
+<summary>See the iPhone screens</summary>
+<br>
 
-## About
+![Flatleaf on iPhone: pages, one page, signing, saving, and the dark theme](docs/screens-ios.png)
 
-An original app: the feature list was informed by [a study of how a scanner app works](docs/scanner-app-7.31.5-reverse-engineering.md), but the name, design, algorithms and code are its own.
+</details>
 
-## Build for Android
+## Something not working?
 
-    ./build-apk.sh                      # signed release APK -> Flatleaf-1.3.apk
-    ./gradlew :app:testDebugUnitTest    # imaging tests; pictures land in app/build/imaging
+[Tell us what happened](https://github.com/mevinuu08/flatleaf/issues/new). Which phone you have and what you were doing is enough.
 
-Needs JDK 17+ and the Android SDK (platform 36), with its path in `local.properties`. On ARM Linux the script uses an emulated `aapt2` from `~/android-toolchain`; pass the same `-Pandroid.aapt2FromMavenOverride` to run `gradlew` directly.
+## For developers
 
-The signing key is not in this repository, so `build-apk.sh` only works with your own. Without one, build a debug APK with `./gradlew :app:assembleDebug`. To sign releases, put a `keystore.properties` next to this file with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`; git ignores it and `*.jks`. Android only installs an update over the app if it is signed with the same key.
-
-## Build for iPhone
-
-    cd ios
-    xcodebuild test -project Flatleaf.xcodeproj -scheme Flatleaf -destination 'platform=iOS Simulator,name=iPhone 17'
-
-Needs a Mac with Xcode 16 or later. GitHub's Macs run the same tests on every change (`.github/workflows/ios.yml`) and keep pictures of every screen.
-
-## Where things are
-
-The Android app is in `app/`, the iPhone app in `ios/`. They share the typeface and the test photos, and `ios/Flatleaf/Core` holds the same page finding, looks and PDF writer in Swift. The names below are the Android files; the Swift ones match.
-
-| File | Holds |
-|---|---|
-| `EdgeFinder.kt` | Finding the page: edges, line voting, choosing the best four-sided frame |
-| `Geometry.kt` | Flattening, true page shape, rotating |
-| `Filters.kt` | Looks (clean, no shadows, gray, black & white, save ink) and erasing |
-| `Pdf.kt` | PDF writer with an invisible text layer; title suggestion |
-| `Store.kt` | Documents on disk, undoing deletions, background processing, text recognition, import |
-| `Export.kt` | PDF, images, long image and text; sharing and saving |
-| `*Screen.kt`, `Ui.kt` | Screens, theme, icons |
-
-A page is stored as its original photo plus a list of edits, so every edit can be changed later.
-
-`make-fixtures.py` draws the test photos. The typeface is Alegreya Sans, under the SIL Open Font License (`FONT-LICENSE-OFL.txt`). Text recognition is Google ML Kit's bundled Latin model on Android and Apple's Vision on iPhone, which also supplies the camera screen there.
+- [How to build both apps](docs/building.md) and where things are in the code.
+- [The study of how a scanner app works](docs/scanner-app-7.31.5-reverse-engineering.md) that informed the feature list. Flatleaf's name, design, algorithms and code are its own.
 
 ## Licence
 
-The code is under the [MIT licence](LICENSE). The Alegreya Sans font files keep their own licence, the SIL Open Font License (`FONT-LICENSE-OFL.txt`), and Google ML Kit is covered by Google's terms.
+Free under the [MIT licence](LICENSE). The Alegreya Sans font files keep their own licence, the SIL Open Font License ([`FONT-LICENSE-OFL.txt`](FONT-LICENSE-OFL.txt)), and Google ML Kit is covered by Google's terms.
