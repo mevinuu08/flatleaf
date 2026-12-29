@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Flatleaf, a free document scanner that stays on your phone</title>
-<meta name="description" content="Take a photo of a page and get a clean, searchable PDF. Free for Android, iPhone and iPad. No account, no ads, no internet needed.">
+<title>Flatleaf: free document scanner for Android and iPhone</title>
+<meta name="description" content="Scan paper to a clean, searchable PDF with your phone. A free, open source scanner app for Android and iPhone. No ads, no account, works offline.">
 <link rel="canonical" href="https://mevinuu08.github.io/flatleaf/">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="Flatleaf">
 <meta property="og:title" content="Flatleaf, a free document scanner">
 <meta property="og:description" content="Take a photo of a page and get a clean, searchable PDF. Nothing leaves your phone.">
 <meta property="og:url" content="https://mevinuu08.github.io/flatleaf/">
@@ -19,6 +20,34 @@
 <link rel="icon" href="site/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="site/icon-180.png">
 <link rel="preload" href="site/alegreya-sans-extrabold.woff2" as="font" type="font/woff2" crossorigin>
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "MobileApplication",
+ "name": "Flatleaf",
+ "url": "https://mevinuu08.github.io/flatleaf/",
+ "description": "Free document scanner that turns a photo of a page into a clean, searchable PDF on your phone. No account, no ads, works offline.",
+ "applicationCategory": "BusinessApplication",
+ "operatingSystem": "Android 8.0 or later, iOS 17 or later",
+ "isAccessibleForFree": true,
+ "offers": {
+  "@type": "Offer",
+  "price": 0,
+  "priceCurrency": "USD"
+ },
+ "image": "https://mevinuu08.github.io/flatleaf/site/social.png",
+ "screenshot": [
+  "https://mevinuu08.github.io/flatleaf/site/screen-home.webp",
+  "https://mevinuu08.github.io/flatleaf/site/screen-crop.webp",
+  "https://mevinuu08.github.io/flatleaf/site/screen-look.webp",
+  "https://mevinuu08.github.io/flatleaf/site/screen-mark.webp",
+  "https://mevinuu08.github.io/flatleaf/site/screen-send.webp"
+ ],
+ "downloadUrl": "https://github.com/mevinuu08/flatleaf/releases/latest",
+ "license": "https://github.com/mevinuu08/flatleaf/blob/main/LICENSE",
+ "sameAs": "https://github.com/mevinuu08/flatleaf"
+}
+</script>
 <style>
 @font-face { font-family: "Alegreya Sans"; font-weight: 400; font-display: swap; src: url(site/alegreya-sans-regular.woff2) format("woff2"); }
 @font-face { font-family: "Alegreya Sans"; font-weight: 700; font-display: swap; src: url(site/alegreya-sans-bold.woff2) format("woff2"); }
@@ -98,6 +127,9 @@ dd { margin: .2rem 0 0; color: var(--soft); max-width: 58ch; }
 .install li { padding-left: .3rem; margin-bottom: .5rem; }
 .install li::marker { font-weight: 800; color: var(--leaf); }
 .install .btn { margin-top: 1.4rem; }
+.ask { margin-top: 5rem; }
+.answers { display: grid; gap: 2rem 5rem; margin: 2.25rem 0 0; }
+.answers dd { margin-top: .4rem; }
 .qr { display: none; }
 
 footer { background: var(--sheet); padding-block: 0 3rem; font-size: 1.1rem; color: var(--soft); }
@@ -108,7 +140,8 @@ footer .wrap { border-top: 1.5px solid var(--line); padding-top: 1.5rem; display
   .can { grid-template-columns: 1fr 1.6fr; gap: 4rem; }
   .can dl > div { display: grid; grid-template-columns: 11rem 1fr; gap: 1.5rem; }
   dd { margin: 0; }
-  .install { grid-template-columns: 1fr 1fr; gap: 5rem; margin-top: 2.5rem; }
+  .install, .answers { grid-template-columns: 1fr 1fr; }
+  .install { gap: 5rem; margin-top: 2.5rem; }
   /* Only useful when the reader is not already on the phone */
   .qr { display: flex; align-items: center; gap: 1.25rem; margin-top: 2.25rem; font-size: 1.1rem; line-height: 1.35; color: var(--soft); max-width: 24rem; }
   .qr img { flex: none; width: 6.5rem; height: 6.5rem; padding: .5rem; background: #fff; border-radius: .5rem; }
@@ -127,7 +160,7 @@ footer .wrap { border-top: 1.5px solid var(--line); padding-top: 1.5rem; display
   <section class="wrap top">
     <div>
       <h1><span>Take a photo.</span> <span>Get a clean page.</span></h1>
-      <p class="lead">Flatleaf finds the paper, pulls it straight, clears the shadows and saves a PDF you can search. All of it happens on your phone.</p>
+      <p class="lead">Flatleaf is a free document scanner for Android and iPhone. It finds the paper, pulls it straight, clears the shadows and saves a PDF you can search.</p>
       <div class="get">
         <a class="btn" href="https://github.com/mevinuu08/flatleaf/releases/download/v1.4/Flatleaf-1.4.apk">Download for Android</a>
         <a class="btn second" href="#iphone">Get it on iPhone</a>
@@ -138,8 +171,8 @@ footer .wrap { border-top: 1.5px solid var(--line); padding-top: 1.5rem; display
     <div class="demo" id="demo" data-still>
       <div class="stage">
         <img src="site/fern-photo.webp" width="1050" height="1400" fetchpriority="high" alt="A sheet of paper photographed at an angle on a wooden table, half in shadow">
-        <img src="site/table.webp" width="1050" height="1400" alt="" id="table" style="opacity:0">
-        <div class="lift" id="lift"><img src="site/fern-flat.webp" alt="" width="860" height="1259"><img src="site/fern-clean.webp" alt="" width="860" height="1259" id="clean"></div>
+        <img src="site/table.webp" width="1050" height="1400" fetchpriority="low" alt="" id="table" style="opacity:0">
+        <div class="lift" id="lift"><img src="site/fern-flat.webp" fetchpriority="low" alt="" width="860" height="1259"><img src="site/fern-clean.webp" fetchpriority="low" alt="" width="860" height="1259" id="clean"></div>
         <svg class="corners" id="corners" viewBox="0 0 750 1000" aria-hidden="true"><path d="M129.3 112.5 628.6 87.8 699.4 882.8 58.5 912.6Z" fill="none" stroke="#c4e59b" stroke-width="5"/><g fill="#c4e59b" stroke="#26261a" stroke-width="4"><circle cx="129.3" cy="112.5" r="17"/><circle cx="628.6" cy="87.8" r="17"/><circle cx="699.4" cy="882.8" r="17"/><circle cx="58.5" cy="912.6" r="17"/></g></svg>
       </div>
       <label><span>Photo</span><input type="range" id="flat" min="0" max="100" value="0" aria-label="Flatten the page"><span>Page</span></label>
@@ -200,6 +233,14 @@ footer .wrap { border-top: 1.5px solid var(--line); padding-top: 1.5rem; display
           <p class="small">Needs iOS 17 or later. So far it has been tested only on simulated iPhones and iPads. With a Mac you can also <a href="https://github.com/mevinuu08/flatleaf/blob/main/docs/building.md">build it in Xcode</a>.</p>
         </div>
       </div>
+      <h2 class="ask">Questions</h2>
+      <dl class="answers">
+        <div><dt>Is Flatleaf really free?</dt><dd>Yes. There is nothing to buy, no ads and no watermark. The code is open source under the MIT licence.</dd></div>
+        <div><dt>Does it upload my documents?</dt><dd>No. Finding the page, cleaning it and reading its words all happen on your phone. The Android app isn’t even allowed to use the internet.</dd></div>
+        <div><dt>Can I search the PDFs it makes?</dt><dd>Yes. It reads the printed words on each page, so you can search the PDF and copy text from it. On Android it reads languages in the Latin alphabet, such as English, French or Turkish. On iPhone it also reads others, such as Arabic, Chinese and Japanese.</dd></div>
+        <div><dt>Can I scan a photo I already have?</dt><dd>Yes. Import photos or PDFs and Flatleaf treats them like a new scan.</dd></div>
+        <div><dt>Can I move my scans to another phone?</dt><dd>Yes. Back up every scan to one file, then bring it back on the other phone. It works between Android and iPhone. The file isn’t locked, so keep it somewhere safe.</dd></div>
+      </dl>
     </div>
   </section>
 </main>
