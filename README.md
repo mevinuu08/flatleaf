@@ -42,7 +42,7 @@ With a Mac you can also [build it in Xcode](docs/building.md#build-for-iphone). 
 <summary>See the iPhone screens</summary>
 <br>
 
-![Flatleaf on iPhone: pages, one page, signing, saving, and the dark theme](docs/screens-ios.png)
+![Flatleaf on iPhone: pages, one page, marking, signing, sending, and the dark theme](docs/screens-ios.webp)
 
 </details>
 
