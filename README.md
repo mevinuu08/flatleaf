@@ -8,7 +8,7 @@
 
 Flatleaf finds the paper in a photo, pulls it straight, clears the shadows and saves a PDF you can search. It is free, with no account and no ads, and it never goes online: your scans leave your phone only when you send them.
 
-![Five screens: your scans, crop, look, send or save, and the dark theme](docs/site/screens.webp)
+![Six screens: your scans, crop, look, mark, send or save, and the dark theme](docs/site/screens.webp)
 
 - **Scan or import.** Use the camera, or bring in photos and PDFs you already have.
 - **Fix a page.** Crop it, turn it, change its look, or rub out a stain and get clean paper back.

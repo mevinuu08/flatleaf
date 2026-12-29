@@ -42,4 +42,4 @@ A page is stored as its original photo plus a list of edits, so every edit can b
 
 ## The website
 
-`docs/index.html` is the page at https://mevinuu08.github.io/flatleaf/, with its pictures and fonts in `docs/site`. GitHub publishes it on every push to `main`. The Android screens in it are from version 1.3, showing drawn sample photos.
+`docs/index.html` is the page at https://mevinuu08.github.io/flatleaf/, with its pictures and fonts in `docs/site`. GitHub publishes it on every push to `main`. The Android screens in it are from version 1.4, showing drawn sample photos.

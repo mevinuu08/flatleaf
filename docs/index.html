@@ -78,6 +78,8 @@ h1 span { display: inline-block; }
 h2 { font-size: clamp(2.1rem, 1.5rem + 2.4vw, 3.2rem); }
 .screens { display: flex; gap: 1.5rem; margin-top: 2.25rem; padding: .25rem max(1.25rem, (100% - 70rem) / 2) 1.25rem; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: max(1.25rem, (100% - 70rem) / 2); }
 .screens figure { flex: 1 0 13rem; max-width: 15rem; margin: 0; scroll-snap-align: start; }
+/* All six fit side by side on a wide window */
+@media (min-width: 73rem) { .screens { gap: 1.25rem; } .screens figure { flex-basis: 0; } }
 .screens img { width: 100%; border-radius: 1.1rem; border: 1.5px solid var(--line); }
 figcaption { margin-top: .8rem; font-size: 1.1rem; line-height: 1.35; color: var(--soft); }
 figcaption b { display: block; color: var(--ink); font-size: 1.25rem; }
@@ -151,7 +153,8 @@ footer .wrap { border-top: 1.5px solid var(--line); padding-top: 1.5rem; display
       <figure><img src="site/screen-home.webp" width="720" height="1520" loading="lazy" alt="The list of scans: a poster, a recipe and a receipt"><figcaption><b>Your scans</b>Search for any word inside them.</figcaption></figure>
       <figure><img src="site/screen-crop.webp" width="720" height="1520" loading="lazy" alt="The crop screen, with a green frame around the page in the photo"><figcaption><b>Crop</b>It finds the edges. You can move them.</figcaption></figure>
       <figure><img src="site/screen-look.webp" width="720" height="1520" loading="lazy" alt="The look screen, with small previews of each look under the page"><figcaption><b>Look</b>Clean, gray, black and white, or as it was.</figcaption></figure>
-      <figure><img src="site/screen-send.webp" width="720" height="1520" loading="lazy" alt="The send screen, with PDF, images and text to choose from"><figcaption><b>Send or save</b>As a PDF, pictures or plain text.</figcaption></figure>
+      <figure><img src="site/screen-mark.webp" width="720" height="1520" loading="lazy" alt="The mark screen, with a line highlighted in yellow and a column of names under a black box"><figcaption><b>Mark</b>Highlight a line, or black out a name.</figcaption></figure>
+      <figure><img src="site/screen-send.webp" width="720" height="1520" loading="lazy" alt="The send screen, with PDF, images and text to choose from, a password lock and a print button"><figcaption><b>Send or save</b>A PDF can have a password.</figcaption></figure>
       <figure><img src="site/screen-dark.webp" width="720" height="1520" loading="lazy" alt="The list of scans in the dark theme"><figcaption><b>Dark</b>Follows your phone’s setting.</figcaption></figure>
     </div>
   </section>
