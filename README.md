@@ -56,3 +56,5 @@ With a Mac you can also [build it in Xcode](docs/building.md#build-for-iphone). 
 ## Licence
 
 Free under the [MIT licence](LICENSE). The Alegreya Sans font files keep their own licence, the SIL Open Font License ([`FONT-LICENSE-OFL.txt`](FONT-LICENSE-OFL.txt)), and Google ML Kit is covered by Google's terms.
+
+[Back to top](#readme)
